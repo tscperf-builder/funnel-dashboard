@@ -67,7 +67,7 @@ function showTab(tab) {
 // ---------- status chip ----------
 function statusChip(o) {
   const cls = !o ? 'not_configured' : o.status;
-  const label = !o ? 'Loading' : { live: 'Live', not_configured: 'Not connected', error: 'Error' }[cls] || cls;
+  const label = !o ? 'Loading' : { live: 'Live', not_configured: 'Not connected', error: 'Error', warming: 'Preparing' }[cls] || cls;
   const detail = o ? (o.status === 'live' ? o.source : o.message) : 'Loading';
   return `<span class="pill ${cls}" title="${esc(detail)}"><span class="dot"></span><b>Google Ads, Meta and GA4</b> ${label}</span>`;
 }

@@ -12,6 +12,8 @@ export default async (request, context) => {
   const password = globalThis.Netlify?.env.get('DASHBOARD_PASSWORD');
 
   if (url.pathname === '/robots.txt') return context.next();
+  // the background job checks its own key (x-warm-key) and must be reachable without a sign-in cookie
+  if (url.pathname === '/.netlify/functions/warm-background') return context.next();
   if (!password) return html('Sign-in is not set up yet: add DASHBOARD_PASSWORD to the site environment variables.', 503);
 
   if (url.pathname === '/logout') {

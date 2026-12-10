@@ -30,8 +30,9 @@ The first load takes about 30 seconds (history is pulled once, then saved: 60 da
 ## Host on Netlify
 
 1. Push this folder to its own GitHub repo and create a Netlify site from it (build settings come from `netlify.toml`).
-2. Add the same variables as `.env.example` to the site's environment variables, plus `DASHBOARD_PASSWORD` (the shared password; sign-in emails must end in `@thesleepcompany.in`).
-3. The scheduled function `netlify/functions/refresh.mjs` re-warms the saved copy every 30 minutes.
+2. Add the same variables as `.env.example` to the site's environment variables (include the three `GA4_*` ones if GA4 has its own Google Cloud project), plus `DASHBOARD_PASSWORD` (the shared password; sign-in emails must end in `@thesleepcompany.in`).
+3. How the numbers stay fresh: pulling months of Google Ads, Meta and GA4 data takes minutes, far longer than a normal page function may run. So the page functions only serve the saved copy (in Netlify Blobs), and a **background function** (`netlify/functions/warm-background.mjs`, up to 15 minutes) recalculates it. The schedule `netlify/functions/refresh.mjs` starts that job every 30 minutes, and the Refresh button starts it too (at most twice a minute across all visitors).
+4. After the first deploy, start the job once so there is something to show (until then the tabs say "being prepared"): press **Refresh** on the site, or run `curl -X POST -H "x-warm-key: <DASHBOARD_PASSWORD>" https://<your-site>/.netlify/functions/warm-background`. The first run takes a few minutes; its progress is in the function log (Netlify: Logs → Functions → warm-background).
 
 ## Files
 

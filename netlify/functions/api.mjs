@@ -1,14 +1,15 @@
 import { handleApi } from '../../lib/api.js';
 import { blobCache, rateLimiter } from '../../lib/cache.js';
 import { readSession } from '../../lib/auth.js';
+import { kickWarm } from '../../lib/warm.js';
 
-// The dashboard API on Netlify: /api/funnel. Results are kept in Netlify Blobs so every visitor shares them:
-//  - opening the page serves a saved copy when it is younger than the TTL below
-//  - the Refresh button recalculates, but at most once a minute (a second click inside that minute reuses it)
-//  - at most RECALCS_PER_MINUTE live recalculations run across all visitors, which protects the API quotas
+// The dashboard API on Netlify: /api/funnel, /api/campaigns, /api/platforms. Results are kept in Netlify Blobs so every
+// visitor shares them. This function only ever serves the saved copy (pulling months of Google Ads, Meta and GA4 data
+// takes far longer than a page function may run). The numbers are calculated by the background job warm-background.mjs:
+//  - every 30 minutes (refresh.mjs, the schedule)
+//  - when someone presses Refresh, at most REFRESH_KICKS_PER_MINUTE times a minute across all visitors (protects the API quotas)
 const TTL = 30 * 60_000;
-const MIN_REFRESH_MS = 60_000;
-const RECALCS_PER_MINUTE = 4;
+const REFRESH_KICKS_PER_MINUTE = 2;
 const HEADERS = { 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex, nofollow' };
 
 export default async (req) => {
@@ -23,9 +24,12 @@ export default async (req) => {
   const result = await handleApi(url.pathname, url.searchParams, {
     cache,
     ttl: TTL,
-    minRefreshMs: MIN_REFRESH_MS,
-    allowCompute: rateLimiter(cache, RECALCS_PER_MINUTE),
+    cacheOnly: true,
   });
+  // Refresh: start the background job (it answers at once and works for up to 15 minutes); this page keeps showing the saved copy
+  if (url.searchParams.get('refresh') === '1' && (await rateLimiter(cache, REFRESH_KICKS_PER_MINUTE)())) {
+    await kickWarm(req, secret);
+  }
   if (!result) return Response.json({ error: 'not found' }, { status: 404, headers: HEADERS });
   return Response.json(result.body, { status: result.status, headers: HEADERS });
 };

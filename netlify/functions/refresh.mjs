@@ -1,14 +1,10 @@
-import { handleApi } from '../../lib/api.js';
-import { blobCache } from '../../lib/cache.js';
+import { kickWarm } from '../../lib/warm.js';
 
-// Runs on a schedule (published deploys only) and recalculates the saved copy, so a visitor who opens the link
-// normally gets numbers that are already fresh instead of waiting for the live API calls.
+// Runs on a schedule (published deploys only). A scheduled function may only run for a short time, so it just starts
+// the background job (warm-background.mjs), which does the real work: numbers are already fresh when someone opens the link.
 export default async () => {
-  const cache = await blobCache();
-  for (const path of ['/api/funnel', '/api/campaigns', '/api/platforms']) {
-    const r = await handleApi(path, new URLSearchParams({ refresh: '1' }), { cache, ttl: 30 * 60_000 });
-    console.log('[warm ' + path + ']', r?.status, r?.body?.error || r?.body?.status || 'ok');
-  }
+  const ok = await kickWarm(null, process.env.DASHBOARD_PASSWORD);
+  console.log('[warm schedule]', ok ? 'background job started' : 'could not start the background job (check DASHBOARD_PASSWORD and the site URL)');
 };
 
 export const config = { schedule: '*/30 * * * *' };
