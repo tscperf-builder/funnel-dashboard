@@ -1,0 +1,44 @@
+# Mattress Funnel Dashboard
+
+One table for the whole mattress funnel. Zero dependencies apart from `@netlify/blobs` (used only on Netlify); needs Node 22.9+.
+
+**Rows**: Total / Google / Meta spend; Google clicks and CPC; Meta link clicks, landing page views, CPM and CTR; then GA4 users, PDP users, Google users, Meta users, ATC, checkout, store visit button, video poppin, arrange call back, and user-to-step rates.
+**Columns**: AMJ and JAS (monthly averages), Oct, Nov, the current month projected to a full month, and a last column comparing the latest month with a period picked from a drop-down (the choice is remembered in the browser).
+
+## Tabs
+
+- **Funnel**: the table above, with a switch between all Mat campaigns and without Display / Demand Gen "clicks" campaigns.
+- **Campaign wise**: one row per Google and Meta campaign. Pick one metric to see AMJ, JAS, Oct, Nov and Dec side by side, or one period to see all metrics (spends, clicks / link clicks, landing page views, GA4 users, PDP users, ATC, checkout, store visit, video poppin, call back and the user-to-step rates). Numbers are average per day or average per month; search, sort and the Google / Meta filter are on the page. GA4 visits are matched to campaigns by GA4's session campaign (the Google Ads name; the Meta name or id). API: `/api/campaigns` (`lib/mattressCampaigns.js`).
+
+## Scope (all in `data/mattressFunnel.json`)
+
+- **Google**: campaigns whose name contains `Mat`, all enabled ad accounts under the MCC.
+- **Meta**: campaigns not containing chair, desk, sofa, access, acess, foot, elite, growth; ad sets not containing chair, desk, sofa.
+- **GA4**: only visitors who landed on the pages in `data/mattressPages.json` (1,644 pages from the owner's Excel: Homepage, Collection, Mattress, PDP). Events: store visit `store_visit_params`, arrange call back `Arrange_callback`, video poppin `Video_call_popin_params`, ATC `add_to_cart`, checkout `begin_checkout`.
+- PDP users = landed on a listed page and viewed a page typed PDP. Google users = google / cpc. Meta users = Facebook / Instagram with a paid medium.
+- Current month = days so far scaled to the full month (straight run rate); hover a projected figure to see the actual so far.
+
+## Run locally
+
+```bash
+cp .env.example .env     # fill in the Meta, Google Ads and GA4 values
+npm start                # http://localhost:3000
+```
+
+The first load takes about 30 seconds (history is pulled once, then saved: 60 days on Netlify, in memory locally).
+
+## Host on Netlify
+
+1. Push this folder to its own GitHub repo and create a Netlify site from it (build settings come from `netlify.toml`).
+2. Add the same variables as `.env.example` to the site's environment variables, plus `DASHBOARD_PASSWORD` (the shared password; sign-in emails must end in `@thesleepcompany.in`).
+3. The scheduled function `netlify/functions/refresh.mjs` re-warms the saved copy every 30 minutes.
+
+## Files
+
+| File | What it is |
+|---|---|
+| `lib/mattressFunnel.js` | Pulls Google, Meta and GA4 by month and builds the periods |
+| `lib/api.js` | `/api/funnel`, caching and refresh limits (shared by `server.js` and the Netlify function) |
+| `lib/meta.js`, `lib/googleAds.js`, `lib/ga4.js` | API clients |
+| `lib/auth.js`, `netlify/edge-functions/auth.js` | Sign-in for the hosted site |
+| `public/` | The page (`app.js` builds the table) |

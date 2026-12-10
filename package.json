@@ -1,0 +1,17 @@
+{
+  "name": "mattress-funnel-dashboard",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Mattress funnel dashboard: Google and Meta mattress spend with GA4 funnel numbers, period by period",
+  "type": "module",
+  "engines": {
+    "node": ">=22.9"
+  },
+  "scripts": {
+    "start": "node --env-file-if-exists=.env server.js",
+    "google-auth": "node --env-file-if-exists=.env scripts/google-auth.js"
+  },
+  "dependencies": {
+    "@netlify/blobs": "^8.1.0"
+  }
+}

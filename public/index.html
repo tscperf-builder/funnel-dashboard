@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Mattress Funnel</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">Mattress Funnel</div>
+    <nav class="tabs" id="tabs" role="tablist">
+      <button class="tab active" role="tab" data-tab="funnel" aria-selected="true">Funnel</button>
+      <button class="tab" role="tab" data-tab="campaigns" aria-selected="false">Campaign wise</button>
+      <button class="tab" role="tab" data-tab="platforms" aria-selected="false">Platform wise</button>
+    </nav>
+    <div class="spacer"></div>
+    <div class="updated" id="updated"></div>
+    <button class="btn" id="refresh">Refresh</button>
+    <a class="signout" id="signout" href="/logout" hidden>Sign out</a>
+  </header>
+
+  <main>
+    <section id="status" class="status"></section>
+    <div id="app" class="app"><p class="muted">Loading…</p></div>
+  </main>
+
+  <script src="/app.js" type="module"></script>
+</body>
+</html>

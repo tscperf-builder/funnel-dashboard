@@ -1,0 +1,30 @@
+{
+  "_note": "Settings for the Mattress Funnel tab. Edit, then Refresh (online: after the next deploy). Months are YYYY-MM; the tab shows the grouped blocks (monthly average of their months), then one column per month from monthlyFrom up to the current month (the current month is projected to the full month).",
+  "start": "2026-04",
+  "grouped": [
+    { "key": "amj", "label": "AMJ", "months": ["2026-04", "2026-05", "2026-06"] },
+    { "key": "jas", "label": "JAS", "months": ["2026-07", "2026-08", "2026-09"] }
+  ],
+  "monthlyFrom": "2026-10",
+  "google": {
+    "nameContains": "Mat",
+    "narrowExcludes": { "channelTypes": ["DISPLAY"], "demandGenNameContains": ["clicks"] }
+  },
+  "meta": {
+    "campaignExcludes": ["chair", "desk", "sofa", "access", "acess", "foot", "elite", "growth"],
+    "adsetExcludes": ["chair", "desk", "sofa"]
+  },
+  "ga4": {
+    "googleSources": ["google"],
+    "googleMediums": ["cpc"],
+    "metaSources": ["facebook", "instagram", "instagram.com", "fb", "ig", "meta"],
+    "metaMediums": ["paid", "paid_ads", "paid_social", "cpc"],
+    "events": {
+      "atc": ["add_to_cart"],
+      "checkout": ["begin_checkout"],
+      "storeVisit": ["store_visit_params"],
+      "video": ["Video_call_popin_params"],
+      "callback": ["Arrange_callback"]
+    }
+  }
+}
