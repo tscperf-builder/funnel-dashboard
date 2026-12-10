@@ -204,12 +204,18 @@ const CW_METRICS = [
   { key: 'cpm', label: 'CPM', kind: 'cost', good: null, calc: (g) => (g('impr') ? (g('spend') * 1000) / g('impr') : null) },
   { key: 'lpv', label: 'Landing Page Views', kind: 'num' },
   { key: 'users', label: 'Total Users', kind: 'num' },
+  { key: 'avgDur', label: 'Avg Session Duration', kind: 'dur', good: 'high', calc: (g) => (g('sessions') ? g('engSec') / g('sessions') : null) },
   { key: 'pdp', label: 'PDP Users', kind: 'num' },
   { key: 'atc', label: 'ATC', kind: 'num' },
   { key: 'checkout', label: 'Checkout', kind: 'num' },
   { key: 'storeVisit', label: 'Store Visit Button', kind: 'num' },
   { key: 'video', label: 'Video Poppin', kind: 'num' },
   { key: 'callback', label: 'Arrange Call Back', kind: 'num' },
+  { key: 'cpatc', label: 'Cost per ATC (CPATC)', kind: 'cost', good: 'low', calc: (g) => (g('atc') ? g('spend') / g('atc') : null) },
+  { key: 'cpco', label: 'Cost per Checkout', kind: 'cost', good: 'low', calc: (g) => (g('checkout') ? g('spend') / g('checkout') : null) },
+  { key: 'cpsv', label: 'Cost per Store Visit (CPSV)', kind: 'cost', good: 'low', calc: (g) => (g('storeVisit') ? g('spend') / g('storeVisit') : null) },
+  { key: 'cpvp', label: 'Cost per Video Poppin (CPVP)', kind: 'cost', good: 'low', calc: (g) => (g('video') ? g('spend') / g('video') : null) },
+  { key: 'cpacb', label: 'Cost per Arrange Call Back (CPACB)', kind: 'cost', good: 'low', calc: (g) => (g('callback') ? g('spend') / g('callback') : null) },
   { key: 'atcRate', label: 'User to ATC %', kind: 'pct', of: 'atc' },
   { key: 'storeVisitRate', label: 'User to Store Visit Button %', kind: 'pct', of: 'storeVisit' },
   { key: 'videoRate', label: 'User to Video Poppin %', kind: 'pct', of: 'video' },
@@ -249,6 +255,10 @@ function cwFmt(v, metric) {
   if (v == null) return '—';
   if (metric.kind === 'pct') return nf(2).format(v) + '%';
   if (metric.kind === 'cost') return '₹' + nf(2).format(v);
+  if (metric.kind === 'dur') {
+    const s = Math.round(v);
+    return `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, '0')}s`;
+  }
   if (metric.kind === 'spend') return state.cc.basis === 'month' ? value(v, 'crore') : '₹' + nf(0).format(v);
   const a = Math.abs(v);
   if (state.cc.basis === 'month') return nf(a >= 10 ? 0 : 1).format(v);
@@ -361,7 +371,7 @@ function cwTable() {
   const sortIdx = sort ? cols.findIndex((x) => x.id === sort.col) : -1;
   const score = (r) => {
     if (sortIdx >= 0) return r.vals[sortIdx] ?? -Infinity;
-    if (byMetric) return metric.kind === 'pct' ? (r.vals[r.vals.length - 1] ?? -Infinity) : r.vals.reduce((s, v) => s + (v || 0), 0);
+    if (byMetric) return metric.kind === 'pct' || metric.calc ? (r.vals[r.vals.length - 1] ?? -Infinity) : r.vals.reduce((s, v) => s + (v || 0), 0);
     return r.vals[0] ?? -Infinity;
   };
   const dir = sort ? sort.dir : -1;
@@ -414,6 +424,7 @@ function campView() {
       <p class="muted mobile-only">Swipe the table sideways for the other columns →</p></section>
     <section class="block"><h2>Definitions and care</h2><div class="card"><ul class="basis">
       <li><b>Yesterday</b> is the last full day, always a single day's number (it does not change with the Average per day / month switch). <b>CPC</b> = spend ÷ clicks, <b>CTR</b> = clicks ÷ impressions (Google clicks, Meta link clicks) and <b>CPM</b> = spend ÷ impressions × 1,000, each worked out from the totals, so they are the same under either Numbers setting. CPC and CTR change colour (a lower CPC and a higher CTR are green); CPM stays neutral because a cheaper CPM is only good if results hold up.</li>
+      <li><b>Avg Session Duration</b> = GA4 engagement time ÷ sessions, for the sessions that landed on the listed mattress pages (shown as minutes and seconds). <b>CPATC, Cost per Checkout, CPSV, CPVP and CPACB</b> = spend ÷ ATC, checkouts, store-visit-button clicks, video poppin and arrange-call-back events. The numbers come from GA4 and the spend from Google and Meta, so a campaign with spend but no GA4 events shows —. Lower costs are green; a longer session is green.</li>
       <li><b>Average per day</b> = the period's total ÷ the days in it (AMJ 91 days, JAS 92, Oct 31, Nov 30, ${esc(last.label)} ${last.days} so far). <b>Average per month</b> = the same figure × the days in a month: Oct and Nov are the month's total, AMJ and JAS are the average of their three months, and ${esc(last.label)} is scaled to the full month.</li>
       <li><b>Spends</b>, <b>Clicks / Link Clicks</b> (Google clicks, Meta link clicks) and <b>Landing Page Views</b> (Meta only) come from the ad platforms. Campaigns are the same ones as in the Funnel tab: Google campaigns with “${esc(o.scope.googleName)}” in the name, Meta campaigns that avoid ${esc(o.scope.metaCampaignExcludes.join(', '))} (and ad sets with ${esc(o.scope.metaAdsetExcludes.join(', '))}).</li>
       <li><b>GA4 numbers</b> (Total Users, PDP Users, ATC, Checkout, Store Visit Button, Video Poppin, Arrange Call Back) count visitors who landed on the ${nf(0).format(o.scope.pages)} Excel pages and arrived through that campaign. GA4 records the Google Ads campaign name for Google and the campaign name or id for Meta, so each campaign is matched by that. Rates are users who did the step ÷ Total Users of the same campaign.</li>
@@ -529,6 +540,7 @@ function platView() {
       <li><b>Spends, Clicks / Link Clicks and Landing Page Views</b> are added up from the campaigns, so they match the Campaign wise tab. Clicks are Google clicks or Meta link clicks; Landing Page Views exist for Meta only.</li>
       <li><b>GA4 numbers</b> count visitors who landed on the ${nf(0).format(o.scope.pages)} Excel pages and came through that platform's campaigns (Google Ads with “${esc(o.scope.googleName)}” in the campaign name; Meta paid). Each row is counted separately in GA4, so a person who came through two campaigns of one platform is counted once, and the Google types add up to a little more than the Google row. Total covers Google and Meta paid visitors only, not organic or direct visits (the Funnel tab's Total Users includes them).</li>
       <li><b>Yesterday</b> is the last full day, always a single day's number (it does not change with the Average per day / month switch). <b>CPC</b> = spend ÷ clicks, <b>CTR</b> = clicks ÷ impressions (Google clicks, Meta link clicks) and <b>CPM</b> = spend ÷ impressions × 1,000, each worked out from the totals, so they are the same under either Numbers setting. CPC and CTR change colour (a lower CPC and a higher CTR are green); CPM stays neutral because a cheaper CPM is only good if results hold up.</li>
+      <li><b>Avg Session Duration</b> = GA4 engagement time ÷ sessions, for the sessions that landed on the listed mattress pages (shown as minutes and seconds). <b>CPATC, Cost per Checkout, CPSV, CPVP and CPACB</b> = spend ÷ ATC, checkouts, store-visit-button clicks, video poppin and arrange-call-back events. The numbers come from GA4 and the spend from Google and Meta, so a campaign with spend but no GA4 events shows —. Lower costs are green; a longer session is green.</li>
       <li><b>Average per day</b> = the period's total ÷ its days (${esc(last.label)} ${last.days} so far); <b>Average per month</b> scales that to a month: AMJ and JAS are averages of their three months and ${esc(last.label)} is scaled to the full month.</li>
     </ul></div></section>`;
 }
