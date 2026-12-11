@@ -3,14 +3,20 @@ const nf = (d = 0) => new Intl.NumberFormat('en-IN', { minimumFractionDigits: d,
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 
 const state = {
-  tab: location.hash === '#campaigns' ? 'campaigns' : location.hash === '#platforms' ? 'platforms' : 'funnel',
+  tab: ['campaigns', 'platforms', 'landing'].includes(location.hash.slice(1)) ? location.hash.slice(1) : 'funnel',
   data: null,
   camp: null,
   plat: null,
+  land: null,
   // Campaign wise controls (kept in this browser, except the search text)
   cc: (() => {
     const d = { platform: 'all', basis: 'day', mode: 'compare', metric: 'spend', period: null, a: null, b: null, sort: null, q: '' };
     try { return { ...d, ...JSON.parse(localStorage.getItem('mf-cc3') || '{}'), q: '' }; } catch { return d; }
+  })(),
+  // Landing page journey controls (kept in this browser, except the search text)
+  lc: (() => {
+    const d = { scope: 'total', view: 'landing', period: null, vs: '', type: 'all', min: 300, q: '', sort: null };
+    try { return { ...d, ...JSON.parse(localStorage.getItem('mf-lc1') || '{}'), q: '', sort: null }; } catch { return d; }
   })(),
   // 'all' = every Mattress campaign; 'narrow' = without Display and Demand Gen "clicks" campaigns (Google numbers only)
   scope: (() => { try { return localStorage.getItem('mf-scope') === 'narrow' ? 'narrow' : 'all'; } catch { return 'all'; } })(),
@@ -34,6 +40,7 @@ const TAB_DATA = {
   funnel: { key: 'data', url: '/api/funnel' },
   campaigns: { key: 'camp', url: '/api/campaigns' },
   platforms: { key: 'plat', url: '/api/platforms' },
+  landing: { key: 'land', url: '/api/landing' },
 };
 
 // Loads the data of the tab that is open
@@ -561,16 +568,240 @@ function bindPlatforms() {
   }
 }
 
+// ---------- Landing page journey ----------
+// The server sends, per platform (Total / Google / Meta), the numbers of the visitors by the kind of page they landed on, and
+// the pages they then viewed. Rates, costs and the periods are worked out here.
+const LC_COLS = (page) => [
+  { key: 'users', label: page ? 'Users viewing' : 'Users', kind: 'users', g: 'v' },
+  { key: 'dur', label: page ? 'Avg Time on Page (per user)' : 'Avg Session Duration', kind: 'dur', good: 'high', g: 'v' },
+  ...(page ? [] : [{ key: 'pdpR', label: 'Reached PDP %', kind: 'pct', good: 'high', g: 'j' }]),
+  { key: 'atcR', label: 'ATC %', kind: 'pct', good: 'high', g: 'j' },
+  { key: 'coR', label: 'Checkout %', kind: 'pct', good: 'high', g: 'j' },
+  { key: 'svR', label: 'Store Visit %', kind: 'pct', good: 'high', g: 'j' },
+  { key: 'vpR', label: 'Video Poppin %', kind: 'pct', good: 'high', g: 'j' },
+  { key: 'cbR', label: 'Arrange Call Back %', kind: 'pct', good: 'high', g: 'j' },
+  { key: 'cpatc', label: 'Cost per ATC', kind: 'cost', good: 'low', g: 'c' },
+  { key: 'cpco', label: 'Cost per Checkout', kind: 'cost', good: 'low', g: 'c' },
+  { key: 'cpsv', label: 'Cost per Store Visit', kind: 'cost', good: 'low', g: 'c' },
+  { key: 'cpvp', label: 'Cost per Video Poppin', kind: 'cost', good: 'low', g: 'c' },
+  { key: 'cpacb', label: 'Cost per Arrange Call Back', kind: 'cost', good: 'low', g: 'c' },
+];
+const LC_GROUPS = (page) => ({
+  v: 'Visitors',
+  j: page ? 'Actions on this page (% of users viewing it)' : 'Journey after landing (% of landed users who…)',
+  c: page ? 'Cost per action (average visitor cost ÷ rate on this page)' : 'Cost per action (spend shared by users)',
+});
+const LC_PAGE_F = ['users', 'engSec', 'views', 'atc', 'checkout', 'storeVisit', 'video', 'callback'];
+
+const lcUsers = (n) => (n == null ? '—' : n >= 1e5 ? `${nf(2).format(n / 1e5)} L` : nf(0).format(n));
+const lcFmt = (v, col) => (v == null ? '—' : col.kind === 'users' ? lcUsers(v) : col.kind === 'cost' ? '₹' + nf(v >= 100 ? 0 : 2).format(v) : cwFmt(v, col));
+
+// Adds up the months of a period; null when the period has none of them
+function lcSumObj(byMonth, p) {
+  const out = {};
+  let any = false;
+  for (const m of p.months) {
+    const v = byMonth?.[m];
+    if (!v) continue;
+    any = true;
+    for (const [k, x] of Object.entries(v)) out[k] = (out[k] || 0) + x;
+  }
+  return any ? out : null;
+}
+
+function lcSumPage(pg, p) {
+  const out = Object.fromEntries(LC_PAGE_F.map((f) => [f, 0]));
+  let any = false;
+  for (const m of p.months) {
+    const v = pg.months[m];
+    if (!v) continue;
+    any = true;
+    LC_PAGE_F.forEach((f, i) => { out[f] += v[i]; });
+  }
+  return any ? out : null;
+}
+
+// What an average visitor of the platform cost in the period: spend ÷ distinct users (the Platform wise tab's numbers)
+function lcCpu(sc, p) {
+  const t = lcSumObj(sc.totals, p);
+  return t && t.users ? t.spend / t.users : null;
+}
+
+// Rates and costs of one row. Cost of an action = cost per visitor ÷ the share of the row's users who did it
+// (for the total row this is exactly spend ÷ actions). Spend cannot be split by landing page or by page.
+function lcCalc(s, cpu, page) {
+  if (!s || !s.users) return null;
+  const rate = (n) => (s[n] * 100) / s.users;
+  const cost = (n) => (s[n] && cpu != null ? (cpu * s.users) / s[n] : null);
+  return {
+    users: s.users,
+    dur: page ? s.engSec / s.users : s.sessions ? s.engSec / s.sessions : null,
+    pdpR: page ? null : rate('pdp'),
+    atcR: rate('atc'), coR: rate('checkout'), svR: rate('storeVisit'), vpR: rate('video'), cbR: rate('callback'),
+    cpatc: cost('atc'), cpco: cost('checkout'), cpsv: cost('storeVisit'), cpvp: cost('video'), cpacb: cost('callback'),
+  };
+}
+
+function lcPeriods(o) {
+  const lc = state.lc;
+  const pa = o.periods.find((p) => p.key === lc.period) || o.periods[o.periods.length - 1];
+  const pb = lc.vs ? o.periods.find((p) => p.key === lc.vs && p.key !== pa.key) || null : null;
+  return [pa, pb];
+}
+
+function lcRows(o) {
+  const lc = state.lc;
+  const sc = o.scopes[lc.scope];
+  const [pa, pb] = lcPeriods(o);
+  const cpuA = lcCpu(sc, pa);
+  const cpuB = pb ? lcCpu(sc, pb) : null;
+  const page = lc.view === 'page';
+  const make = (label, sub, a, b, extra = {}) => ({ label, sub, a, b, ...extra });
+  if (!page) {
+    const rows = [make('All listed landing pages', 'Same numbers as the Platform wise tab', lcCalc(lcSumObj(sc.totals, pa), cpuA, false), pb ? lcCalc(lcSumObj(sc.totals, pb), cpuB, false) : null, { total: true })];
+    for (const b of o.buckets) {
+      rows.push(make(b.label, `${nf(0).format(b.pages)} pages`, lcCalc(lcSumObj(sc.buckets[b.key], pa), cpuA, false), pb ? lcCalc(lcSumObj(sc.buckets[b.key], pb), cpuB, false) : null));
+    }
+    return rows;
+  }
+  const q = lc.q.trim().toLowerCase();
+  const rows = [];
+  for (const pg of sc.pages) {
+    const type = pg.type || 'Other';
+    if (lc.type !== 'all' && type !== lc.type) continue;
+    if (q && !pg.path.toLowerCase().includes(q)) continue;
+    const a = lcCalc(lcSumPage(pg, pa), cpuA, true);
+    if (!a || a.users < (Number(lc.min) || 0)) continue;
+    rows.push(make(pg.path, type, a, pb ? lcCalc(lcSumPage(pg, pb), cpuB, true) : null));
+  }
+  const sort = lc.sort || { col: 'users', dir: -1 };
+  rows.sort((x, y) => sort.dir * ((x.a[sort.col] ?? -Infinity) - (y.a[sort.col] ?? -Infinity)) || x.label.localeCompare(y.label));
+  return rows;
+}
+
+function lcTable(o) {
+  const lc = state.lc;
+  const page = lc.view === 'page';
+  const [pa, pb] = lcPeriods(o);
+  const cols = LC_COLS(page);
+  const all = lcRows(o);
+  const rows = page ? all.slice(0, 200) : all;
+  // the best bucket of each column (landing view): the highest rate or the lowest cost, among buckets with enough users
+  const best = {};
+  if (!page) {
+    for (const col of cols) {
+      if (col.key === 'users') continue;
+      const cands = rows.filter((r) => !r.total && r.a && r.a.users >= 500 && r.a[col.key] != null);
+      if (cands.length > 1) best[col.key] = cands.reduce((m, r) => ((col.good === 'low' ? r.a[col.key] < m.a[col.key] : r.a[col.key] > m.a[col.key]) ? r : m)).label;
+    }
+  }
+  const delta = (col, r) => {
+    if (!pb || !r.a || !r.b) return '';
+    const ca = col.key === 'users' ? r.a.users / pa.days : r.a[col.key];
+    const cb = col.key === 'users' ? r.b.users / pb.days : r.b[col.key];
+    const ch = change(ca, cb, { pp: col.kind === 'pct', good: col.key === 'users' ? null : col.good });
+    return `<span class="lc-d ${ch.cls}">${ch.text}</span>`;
+  };
+  const groups = LC_GROUPS(page);
+  const span = (g) => cols.filter((c) => c.g === g).length;
+  const arrow = (key) => (page && (lc.sort || { col: 'users' }).col === key ? `<span class="arrow">${(lc.sort || { dir: -1 }).dir < 0 ? '▼' : '▲'}</span>` : '');
+  const head1 = `<tr><th class="pin" rowspan="2">${page ? `Page path &amp; screen class (${all.length > 200 ? '200 of ' : ''}${all.length})` : 'Landing page'}</th>${page ? '<th rowspan="2" class="lc-type">Type</th>' : ''}${['v', 'j', 'c'].map((g) => `<th colspan="${span(g)}" class="gstart mf-grp">${esc(groups[g])}</th>`).join('')}</tr>`;
+  const head2 = `<tr>${cols.map((c, i) => `<th class="${i === 0 || c.g !== cols[i - 1].g ? 'gstart' : ''}" ${page ? `data-lcsort="${c.key}"` : ''}>${esc(c.label)}${arrow(c.key)}</th>`).join('')}</tr>`;
+  const body = rows.map((r) => {
+    const tds = cols.map((c, i) => {
+      const v = r.a ? r.a[c.key] : null;
+      const cls = [i === 0 || c.g !== cols[i - 1].g ? 'gstart' : '', best[c.key] === r.label ? 'lc-best' : ''].filter(Boolean).join(' ');
+      return `<td class="${cls}">${lcFmt(v, c)}${delta(c, r)}</td>`;
+    }).join('');
+    const label = `<td class="pin" title="${esc(r.label)}">${esc(r.label)}${page ? '' : `<span class="cw-type">${esc(r.sub)}</span>`}</td>`;
+    return `<tr class="${r.total ? 'cw-total' : ''}">${label}${page ? `<td class="lc-type">${esc(r.sub)}</td>` : ''}${tds}</tr>`;
+  }).join('') || `<tr><td class="pin" colspan="${cols.length + 2}">No page matches. Lower the minimum users or clear the search.</td></tr>`;
+  return `<table class="mf cw cw-cmp cw-lc"><thead>${head1}${head2}</thead><tbody>${body}</tbody></table>`;
+}
+
+function landView() {
+  const o = state.land;
+  if (!o) return '<p class="muted">Loading…</p>';
+  if (o.status !== 'live') return `<div class="card notice ${o.status === 'error' ? 'error-text' : ''}">${esc(o.message)}</div>`;
+  const lc = state.lc;
+  const page = lc.view === 'page';
+  const seg = (name, opts, cur) => `<div class="seg" role="group">${opts.map(([v, l]) => `<button data-lc="${name}" data-v="${esc(v)}" class="${cur === v ? 'on' : ''}" aria-pressed="${cur === v}">${esc(l)}</button>`).join('')}</div>`;
+  const [pa, pb] = lcPeriods(o);
+  const opt = (p, cur) => `<option value="${esc(p.key)}" ${p.key === cur ? 'selected' : ''}>${esc(p.label)} (${esc(p.range)})</option>`;
+  const types = ['PDP', 'Collection', 'Mattress', 'Homepage', 'Other'];
+  const pageControls = page
+    ? `<span><span class="lbl">Page type</span><select id="lcType" aria-label="Page type"><option value="all">All pages</option>${types.map((t) => `<option value="${t}" ${lc.type === t ? 'selected' : ''}>${t}</option>`).join('')}</select></span>
+       <span><span class="lbl">Min users</span><input id="lcMin" type="number" min="0" step="50" value="${esc(lc.min)}" style="width:90px" aria-label="Minimum users in the period"></span>
+       <input type="search" id="lcSearch" placeholder="Search a page path…" value="${esc(lc.q)}" aria-label="Search page paths">`
+    : '';
+  return `<section class="block"><h2>Landing page journey<span class="sub">paid visitors (Google Ads + Meta) who landed on a listed mattress page · GA4 · data to ${esc(o.asOf)}</span></h2>
+    <p class="muted" style="margin:0">${page
+      ? 'Each row is a page these visitors viewed (GA4 “page path and screen class”). It shows how many users viewed it, how long they stayed and how many did each action <b>on that page</b>.'
+      : 'Each row is the kind of page visitors landed on. It shows what the visitors who landed there did next: how long they stayed, whether they reached a product page and how many added to cart, started checkout, clicked store visit, opened the video pop-in or asked for a call back.'}</p></section>
+    <section class="block cw-controls">
+      <span><span class="lbl">Platform</span>${seg('scope', [['total', 'Google + Meta'], ['google', 'Google'], ['meta', 'Meta']], lc.scope)}</span>
+      <span><span class="lbl">Look at</span>${seg('view', [['landing', 'Landing page'], ['page', 'Page path & screen class']], lc.view)}</span>
+      <span><span class="lbl">Period</span><select id="lcA" aria-label="Period">${o.periods.map((p) => opt(p, pa.key)).join('')}</select></span>
+      <span><span class="lbl">Compare with</span><select id="lcB" aria-label="Compare with"><option value="">No comparison</option>${o.periods.filter((p) => p.key !== pa.key).map((p) => opt(p, pb ? pb.key : '')).join('')}</select></span>
+      ${pageControls}
+    </section>
+    <section class="block"><div class="card table-card cw-scroll" id="lcTable">${lcTable(o)}</div>
+      <p class="muted mobile-only">Swipe the table sideways for the other metrics →</p></section>
+    <section class="block"><h2>Definitions and care</h2><div class="card"><ul class="basis">
+      <li><b>Who is counted</b>: users who came through ${lc.scope === 'google' ? 'Google Ads “Mat” campaigns' : lc.scope === 'meta' ? 'Meta paid campaigns' : 'Google Ads “Mat” campaigns or Meta paid campaigns'} and landed on one of the ${nf(0).format(o.buckets.reduce((s, b) => s + b.pages, 0))} pages in the Excel list. The first row is the same as the ${lc.scope === 'total' ? 'Total' : lc.scope === 'google' ? 'Google' : 'Meta'} row of the Platform wise tab. A person who landed on two kinds of page in the period is counted in both rows, so the rows can add up to a little more than the first row; months are added up, so a person active in two months counts twice.</li>
+      ${page
+        ? `<li><b>Page path &amp; screen class</b> (GA4 dimension) lists the pages these visitors viewed in any of their sessions, not only the page they landed on. <b>Users viewing</b> = users who viewed the page; the action columns = users who did the action <b>on that page</b> (an add to cart on a PDP counts for the PDP, not for the page they landed on). <b>Avg Time on Page</b> = GA4 engagement time on the page ÷ users viewing it. Pages with fewer than 20 users in a month are left out of that month, and only the 150 busiest pages of each platform are kept.</li>`
+        : `<li><b>Journey columns</b> = users of that landing bucket who did the action anywhere on the site, ÷ users who landed there. <b>Reached PDP</b> = viewed one of the ${nf(0).format((o.buckets.find((b) => b.key === 'PDP') || {}).pages || 0)} product pages. <b>Avg Session Duration</b> = engagement time ÷ sessions that started on that kind of page. The best row of each column (among rows with at least 500 users) is shaded green.`}</li>
+      <li><b>Costs</b>: ad spend cannot be split by landing page or by page, so each visitor is taken to cost the platform's average (spend ÷ distinct users). <b>Cost per action</b> = that average cost ÷ the share of the row's users who did the action. For the first row this is exactly spend ÷ actions, as in the Platform wise tab. Read it as “what the action would cost if every visitor cost the same”: it ranks rows by how well they turn visitors into actions, it is not extra spend. Spend is for all Mat campaigns (the “without Display and Demand Gen clicks” switch does not apply here).</li>
+      <li><b>Comparison</b>: the small line under a number is the change against the chosen period: percentage points for rates, percent for costs and time, and percent change of users per day for Users. Costs and rates are green when they improve.</li>
+      <li>Numbers for the running month are to date. This tab is recalculated about every 3 hours (it is the heaviest GA4 pull, and GA4 limits how much can be read in a day).</li>
+    </ul></div></section>`;
+}
+
+function bindLanding() {
+  if (!state.land || state.land.status !== 'live') return;
+  const lc = state.lc;
+  const save = () => { try { localStorage.setItem('mf-lc1', JSON.stringify({ ...lc, q: '' })); } catch { /* private mode */ } };
+  document.querySelectorAll('[data-lc]').forEach((b) => b.addEventListener('click', () => { lc[b.dataset.lc] = b.dataset.v; lc.sort = null; save(); render(); }));
+  for (const [id, key] of [['lcA', 'period'], ['lcB', 'vs'], ['lcType', 'type']]) {
+    const el = document.getElementById(id);
+    if (el) el.addEventListener('change', () => { lc[key] = el.value; save(); render(); });
+  }
+  const min = document.getElementById('lcMin');
+  if (min) min.addEventListener('input', () => { lc.min = min.value; save(); refreshLanding(); });
+  const search = document.getElementById('lcSearch');
+  if (search) search.addEventListener('input', () => { lc.q = search.value; refreshLanding(); });
+  bindLandingSort();
+}
+
+function bindLandingSort() {
+  document.querySelectorAll('[data-lcsort]').forEach((th) => th.addEventListener('click', () => {
+    const lc = state.lc;
+    const col = th.dataset.lcsort;
+    const cur = lc.sort || { col: 'users', dir: -1 };
+    lc.sort = { col, dir: cur.col === col ? -cur.dir : -1 };
+    refreshLanding();
+  }));
+}
+
+// Only the table is redrawn (so typing keeps its focus)
+function refreshLanding() {
+  $('#lcTable').innerHTML = lcTable(state.land);
+  bindLandingSort();
+}
+
 function render() {
   try {
     const camp = state.tab === 'campaigns';
     const plat = state.tab === 'platforms';
+    const land = state.tab === 'landing';
     const o = state[TAB_DATA[state.tab].key];
     $('#status').innerHTML = statusChip(o);
     $('#updated').textContent = o?.generatedAt ? 'Updated ' + new Date(o.generatedAt).toLocaleTimeString('en-IN') : '';
-    $('#app').innerHTML = camp ? campView() : plat ? platView() : view();
+    $('#app').innerHTML = camp ? campView() : plat ? platView() : land ? landView() : view();
     if (camp) bindCampaigns();
     else if (plat) bindPlatforms();
+    else if (land) bindLanding();
     else bind();
   } catch (err) {
     console.error(err);

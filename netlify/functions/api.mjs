@@ -6,7 +6,6 @@ import { kickWarm } from '../../lib/warm.js';
 // The dashboard API on Netlify: /api/funnel, /api/campaigns, /api/platforms. Results are kept in Netlify Blobs so every
 // visitor shares them. This function only ever serves the saved copy (pulling months of Google Ads, Meta and GA4 data
 // takes far longer than a page function may run). The numbers are calculated by the background job warm-background.mjs:
-//  - every 30 minutes (refresh.mjs, the schedule)
 //  - when someone presses Refresh, at most REFRESH_KICKS_PER_MINUTE times a minute across all visitors (protects the API quotas)
 const TTL = 30 * 60_000;
 const REFRESH_KICKS_PER_MINUTE = 2;

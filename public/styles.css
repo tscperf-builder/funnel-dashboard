@@ -130,3 +130,14 @@ table.cw-plat .pin { min-width: 230px; }
 /* Yesterday column: a quiet tint so it reads apart from the two months being compared */
 table.cw-cmp .mf-yday { background: #fbf7ec; }
 table.cw-cmp th.mf-yday { background: #f6efd9; }
+
+/* Landing page journey */
+table.cw-lc .lc-d { display: block; font-size: 11px; font-weight: 500; }
+table.cw-lc td.lc-best { background: color-mix(in srgb, var(--up) 14%, var(--surface)); font-weight: 700; }
+table.cw-lc th.lc-type, table.cw-lc td.lc-type { text-align: left; min-width: 90px; color: var(--muted); }
+table.cw-lc th { white-space: normal; min-width: 104px; }
+table.cw-lc thead tr:nth-child(1) th { height: 34px; }
+table.cw-lc thead tr:nth-child(2) th { top: 34px; }
+table.cw-lc.cw-cmp .pin { min-width: 260px; }
+.cw-controls input[type=number] { font: inherit; color: var(--text); background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 6px 10px; }
+
