@@ -25,6 +25,27 @@ const state = {
 };
 
 // ---------- data ----------
+// The Netlify background refresh (body.warm, see lib/warmStatus.js): running, or how the last run went
+const warmRunning = (w) => !!w && !w.finishedAt && Date.now() - (w.startedAt || w.requestedAt || 0) < 16 * 60_000;
+const STEP_NAMES = { '/api/funnel': 'Funnel', '/api/campaigns': 'Campaign wise', '/api/platforms': 'Platform wise', '/api/landing': 'Landing page journey', start: 'Start' };
+function warmNote(o) {
+  const w = o?.warm;
+  if (!w) return '';
+  const t = (ms) => new Date(ms).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
+  if (warmRunning(w)) {
+    const done = (w.steps || []).length;
+    return `<div class="warm-note">⟳ Refreshing in the background since ${t(w.startedAt || w.requestedAt)}${done ? ` (${done} of 4 tabs done)` : ''}. It usually takes 3–10 minutes and this page updates by itself.</div>`;
+  }
+  const bad = (w.steps || []).filter((s) => !s.ok);
+  if (w.finishedAt && bad.length) {
+    const quota = bad.some((s) => /exhausted|quota/i.test(s.message));
+    return `<div class="warm-note warn">The last refresh (${t(w.finishedAt)}) did not finish: ${bad.map((s) => `${esc(STEP_NAMES[s.path] || s.path)}: ${esc(s.message)}`).join(' · ')}. The numbers shown are from the last successful refresh.${quota ? ' Google Analytics’ usage limit is used up; it comes back within the hour (or by the next day), then press Refresh again.' : ''}</div>`;
+  }
+  return '';
+}
+
+let pollTimer = null;
+
 // A 401 means the sign-in expired: reload so the sign-in page appears
 async function apiFetch(url) {
   const res = await fetch(url);
@@ -47,6 +68,8 @@ const TAB_DATA = {
 async function load({ refresh = false } = {}) {
   const key = TAB_DATA[state.tab].key;
   const url = TAB_DATA[state.tab].url;
+  clearTimeout(pollTimer);
+  const wasRunning = warmRunning(state[key]?.warm);
   $('#refresh').disabled = true;
   try {
     const res = await apiFetch(`${url}${refresh ? '?refresh=1' : ''}`);
@@ -57,6 +80,15 @@ async function load({ refresh = false } = {}) {
   } finally {
     $('#refresh').disabled = false;
     render();
+  }
+  const running = warmRunning(state[key]?.warm);
+  if (running) {
+    // the saved numbers change when the background job finishes: look again every 20 seconds
+    const tab = state.tab;
+    pollTimer = setTimeout(() => { if (state.tab === tab) load(); }, 20_000);
+  } else if (wasRunning) {
+    // finished: the other tabs have new numbers too, so they are read again when opened
+    for (const [k, v] of Object.entries(TAB_DATA)) if (v.key !== key) state[v.key] = null;
   }
 }
 
@@ -796,7 +828,7 @@ function render() {
     const plat = state.tab === 'platforms';
     const land = state.tab === 'landing';
     const o = state[TAB_DATA[state.tab].key];
-    $('#status').innerHTML = statusChip(o);
+    $('#status').innerHTML = statusChip(o) + warmNote(o);
     $('#updated').textContent = o?.generatedAt ? 'Updated ' + new Date(o.generatedAt).toLocaleTimeString('en-IN') : '';
     $('#app').innerHTML = camp ? campView() : plat ? platView() : land ? landView() : view();
     if (camp) bindCampaigns();

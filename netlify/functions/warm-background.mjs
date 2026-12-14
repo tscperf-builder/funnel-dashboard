@@ -1,6 +1,7 @@
 import { handleApi } from '../../lib/api.js';
 import { blobCache } from '../../lib/cache.js';
 import { passwordMatches } from '../../lib/auth.js';
+import { readWarm, writeWarm, warmRunning } from '../../lib/warmStatus.js';
 
 // Background function (the "-background" in the file name makes Netlify answer 202 at once and let this run for up to
 // 15 minutes). It recalculates the saved copies of every tab. The order matters: the platform rows are built on the
@@ -12,8 +13,27 @@ export default async (req) => {
     return new Response('Not allowed', { status: 403 });
   }
   const cache = await blobCache();
-  for (const path of ['/api/funnel', '/api/campaigns', '/api/platforms', '/api/landing']) {
-    const r = await handleApi(path, new URLSearchParams({ refresh: '1' }), { cache, ttl: 30 * 60_000 });
-    console.log('[warm ' + path + ']', r?.status, r?.body?.error || r?.body?.status || 'ok', r?.body?.message || '');
+  // the state is saved after every step so the page can show the progress and, if a step fails, the reason
+  const before = await readWarm(cache);
+  if (before?.startedAt && warmRunning(before)) {
+    console.log('[warm] already running, not started again');
+    return;
   }
+  const warm = { requestedAt: before?.requestedAt || Date.now(), startedAt: Date.now(), finishedAt: null, steps: [] };
+  await writeWarm(cache, warm);
+  for (const path of ['/api/funnel', '/api/campaigns', '/api/platforms', '/api/landing']) {
+    let step;
+    try {
+      const r = await handleApi(path, new URLSearchParams({ refresh: '1' }), { cache, ttl: 30 * 60_000 });
+      const message = String(r?.body?.error || r?.body?.message || '').slice(0, 300);
+      step = { path, ok: r?.status === 200 && r?.body?.status === 'live', status: r?.body?.status || r?.status, message };
+    } catch (err) {
+      step = { path, ok: false, status: 'error', message: String(err.message).slice(0, 300) };
+    }
+    console.log('[warm ' + path + ']', step.ok ? 'ok' : step.status, step.message);
+    warm.steps.push(step);
+    await writeWarm(cache, warm);
+  }
+  warm.finishedAt = Date.now();
+  await writeWarm(cache, warm);
 };

@@ -2,6 +2,7 @@ import { handleApi } from '../../lib/api.js';
 import { blobCache, rateLimiter } from '../../lib/cache.js';
 import { readSession } from '../../lib/auth.js';
 import { kickWarm } from '../../lib/warm.js';
+import { readWarm, writeWarm, warmRunning } from '../../lib/warmStatus.js';
 
 // The dashboard API on Netlify: /api/funnel, /api/campaigns, /api/platforms. Results are kept in Netlify Blobs so every
 // visitor shares them. This function only ever serves the saved copy (pulling months of Google Ads, Meta and GA4 data
@@ -25,12 +26,21 @@ export default async (req) => {
     ttl: TTL,
     cacheOnly: true,
   });
-  // Refresh: start the background job (it answers at once and works for up to 15 minutes); this page keeps showing the saved copy
-  if (url.searchParams.get('refresh') === '1' && (await rateLimiter(cache, REFRESH_KICKS_PER_MINUTE)())) {
-    await kickWarm(req, secret);
+  // Refresh: start the background job (it answers at once and works for up to 15 minutes); this page keeps showing the saved
+  // copy and, with the job's state attached (body.warm), tells the visitor that it is running or why it failed.
+  // A job that is already running is not started again (each run uses GA4's daily quota).
+  let warm = await readWarm(cache);
+  if (url.searchParams.get('refresh') === '1' && !warmRunning(warm) && (await rateLimiter(cache, REFRESH_KICKS_PER_MINUTE)())) {
+    warm = { requestedAt: Date.now(), finishedAt: null, steps: [] };
+    await writeWarm(cache, warm);
+    if (!(await kickWarm(req, secret))) {
+      warm = { ...warm, finishedAt: Date.now(), steps: [{ path: 'start', ok: false, message: 'The background job could not be started (check DASHBOARD_PASSWORD and the site URL in Netlify).' }] };
+      await writeWarm(cache, warm);
+    }
   }
   if (!result) return Response.json({ error: 'not found' }, { status: 404, headers: HEADERS });
-  return Response.json(result.body, { status: result.status, headers: HEADERS });
+  const body = result.body && typeof result.body === 'object' && !Array.isArray(result.body) && warm ? { ...result.body, warm } : result.body;
+  return Response.json(body, { status: result.status, headers: HEADERS });
 };
 
 export const config = { path: '/api/*' };

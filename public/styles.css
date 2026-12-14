@@ -141,3 +141,7 @@ table.cw-lc thead tr:nth-child(2) th { top: 34px; }
 table.cw-lc.cw-cmp .pin { min-width: 260px; }
 .cw-controls input[type=number] { font: inherit; color: var(--text); background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 6px 10px; }
 
+/* Background refresh note */
+.warm-note { margin-top: 8px; padding: 8px 12px; font-size: 13px; background: color-mix(in srgb, var(--accent) 8%, var(--surface)); border: 1px solid var(--border); border-radius: 8px; }
+.warm-note.warn { background: color-mix(in srgb, var(--down) 8%, var(--surface)); border-color: color-mix(in srgb, var(--down) 40%, var(--border)); }
+
