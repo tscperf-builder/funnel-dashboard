@@ -9,6 +9,7 @@ One table for the whole mattress funnel. Zero dependencies apart from `@netlify/
 
 - **Funnel**: the table above, with a switch between all Mat campaigns and without Display / Demand Gen "clicks" campaigns.
 - **Campaign wise**: one row per Google and Meta campaign. Pick one metric to see AMJ, JAS, Oct, Nov and Dec side by side, or one period to see all metrics (spends, clicks / link clicks, landing page views, GA4 users, PDP users, ATC, checkout, store visit, video poppin, call back and the user-to-step rates). Numbers are average per day or average per month; search, sort and the Google / Meta filter are on the page. GA4 visits are matched to campaigns by GA4's session campaign (the Google Ads name; the Meta name or id). API: `/api/campaigns` (`lib/mattressCampaigns.js`).
+- **QA Digital Leads**: mattress Quality A digital leads from BigQuery (`view_reports.lead_base`: `lead_type = digital`, `quality = Quality A`, product category containing "mattress", distinct phone per creation day): yesterday (vs the day before and the same weekday last week, by city and lead source), month to date, last 7 days, by month and the last 31 days. The Funnel tab shows the same leads and the cost per lead as two extra rows. API: `/api/leads` (`lib/mattressLeads.js`, read-only SQL through `lib/bigquery.js`). Needs `BQ_KEY_FILE` locally or `BQ_KEY_JSON` (the service-account key's JSON, plain or base64) in the Netlify environment variables; without it the tab says "Not connected" and the Funnel rows show a dash.
 
 ## Scope (all in `data/mattressFunnel.json`)
 

@@ -3,11 +3,12 @@ const nf = (d = 0) => new Intl.NumberFormat('en-IN', { minimumFractionDigits: d,
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 
 const state = {
-  tab: ['campaigns', 'platforms', 'landing'].includes(location.hash.slice(1)) ? location.hash.slice(1) : 'funnel',
+  tab: ['campaigns', 'platforms', 'landing', 'leads'].includes(location.hash.slice(1)) ? location.hash.slice(1) : 'funnel',
   data: null,
   camp: null,
   plat: null,
   land: null,
+  leads: null,
   // Campaign wise controls (kept in this browser, except the search text)
   cc: (() => {
     const d = { platform: 'all', basis: 'day', mode: 'compare', metric: 'spend', period: null, a: null, b: null, sort: null, q: '' };
@@ -62,6 +63,7 @@ const TAB_DATA = {
   campaigns: { key: 'camp', url: '/api/campaigns' },
   platforms: { key: 'plat', url: '/api/platforms' },
   landing: { key: 'land', url: '/api/landing' },
+  leads: { key: 'leads', url: '/api/leads' },
 };
 
 // Loads the data of the tab that is open
@@ -108,7 +110,7 @@ function statusChip(o) {
   const cls = !o ? 'not_configured' : o.status;
   const label = !o ? 'Loading' : { live: 'Live', not_configured: 'Not connected', error: 'Error', warming: 'Preparing' }[cls] || cls;
   const detail = o ? (o.status === 'live' ? o.source : o.message) : 'Loading';
-  return `<span class="pill ${cls}" title="${esc(detail)}"><span class="dot"></span><b>Google Ads, Meta and GA4</b> ${label}</span>`;
+  return `<span class="pill ${cls}" title="${esc(detail)}"><span class="dot"></span><b>${state.tab === 'leads' ? 'BigQuery' : 'Google Ads, Meta and GA4'}</b> ${label}</span>`;
 }
 
 // ---------- the table ----------
@@ -141,6 +143,9 @@ const ROWS = [
   { key: 'storeVisitRate', label: 'User to Store Visit Button %', kind: 'pct', good: 'high', pp: true },
   { key: 'videoRate', label: 'User to Video Poppin %', kind: 'pct', good: 'high', pp: true },
   { key: 'callbackRate', label: 'User to Arrange Call Back %', kind: 'pct', good: 'high', pp: true },
+  { section: 'Mattress Quality A Digital Leads' },
+  { key: 'qaLeads', label: 'QA Digital Leads', kind: 'int', good: 'high' },
+  { key: 'costPerQaLead', label: 'Cost per QA Digital Lead', kind: 'rs2', good: 'low' },
 ];
 
 function value(v, kind) {
@@ -751,6 +756,68 @@ function lcTable(o) {
   return `<table class="mf cw cw-cmp cw-lc"><thead>${head1}${head2}</thead><tbody>${body}</tbody></table>`;
 }
 
+// ---------- QA Digital Leads tab ----------
+const DOW = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const dayLabel = (d) => `${DOW[new Date(d + 'T00:00:00Z').getUTCDay()]}, ${+d.slice(8)} ${MON[+d.slice(5, 7) - 1]}`;
+const addD = (d, n) => new Date(Date.parse(d + 'T00:00:00Z') + n * 864e5).toISOString().slice(0, 10);
+const chg = (cur, base) => {
+  if (cur == null || !base) return '<span class="muted">—</span>';
+  const p = (cur / base - 1) * 100;
+  return `<span class="${p > 0.5 ? 'up' : p < -0.5 ? 'down' : ''}">${p > 0 ? '+' : ''}${nf(1).format(p)}%</span>`;
+};
+
+function leadsView() {
+  const o = state.leads;
+  if (!o) return '<p class="muted">Loading…</p>';
+  if (o.status !== 'live') return `<div class="card notice ${o.status === 'error' ? 'error-text' : ''}">${esc(o.message)}</div>`;
+  const by = Object.fromEntries(o.days.map((r) => [r.d, r.leads]));
+  const y = o.yesterday;
+  const dayBefore = by[addD(y.date, -1)] ?? 0;
+  const lastWeek = by[addD(y.date, -7)] ?? 0;
+  const month = y.date.slice(0, 7);
+  const monthDays = +y.date.slice(8);
+  const mtd = o.days.filter((r) => r.d.startsWith(month)).reduce((s, r) => s + r.leads, 0);
+  const prevMonth = new Date(Date.UTC(+month.slice(0, 4), +month.slice(5, 7) - 2, 1)).toISOString().slice(0, 7);
+  const prevSame = o.days.filter((r) => r.d.startsWith(prevMonth) && +r.d.slice(8) <= monthDays).reduce((s, r) => s + r.leads, 0);
+  const last7 = Array.from({ length: 7 }, (_, i) => by[addD(y.date, -i)] ?? 0).reduce((s, v) => s + v, 0);
+  const prev7 = Array.from({ length: 7 }, (_, i) => by[addD(y.date, -7 - i)] ?? 0).reduce((s, v) => s + v, 0);
+  const card = (label, big, sub) => `<div class="card lq-card"><div class="lq-l">${label}</div><div class="lq-n">${big}</div><div class="lq-s">${sub}</div></div>`;
+  const cards = [
+    card(`Yesterday · ${esc(dayLabel(y.date))}`, nf(0).format(y.leads), `${chg(y.leads, dayBefore)} vs the day before (${nf(0).format(dayBefore)})<br>${chg(y.leads, lastWeek)} vs the same weekday last week (${nf(0).format(lastWeek)})`),
+    card(`${esc(MON[+month.slice(5, 7) - 1])} so far (1–${monthDays})`, nf(0).format(mtd), `${nf(0).format(mtd / monthDays)} a day<br>${chg(mtd, prevSame)} vs 1–${monthDays} ${esc(MON[+prevMonth.slice(5, 7) - 1])} (${nf(0).format(prevSame)})`),
+    card('Last 7 days', nf(0).format(last7), `${nf(0).format(last7 / 7)} a day<br>${chg(last7, prev7)} vs the 7 days before (${nf(0).format(prev7)})`),
+  ].join('');
+  const small = (rows, head) => `<table class="mf lq-t"><thead><tr><th class="pin">${head}</th><th>Leads</th><th>Share</th></tr></thead><tbody>${
+    rows.length ? rows.map((r) => `<tr><td class="pin">${esc(r.name)}</td><td>${nf(0).format(r.leads)}</td><td>${y.leads ? nf(1).format((r.leads / y.leads) * 100) + '%' : '—'}</td></tr>`).join('') : '<tr><td class="pin muted" colspan="3">No leads</td></tr>'
+  }</tbody></table>`;
+  // months: finished months in full; the running month to date and projected to the full month
+  const months = {};
+  for (const r of o.days) months[r.d.slice(0, 7)] = (months[r.d.slice(0, 7)] || 0) + r.leads;
+  const dim = (m) => new Date(Date.UTC(+m.slice(0, 4), +m.slice(5, 7), 0)).getUTCDate();
+  const mrows = Object.keys(months).sort().reverse().map((m) => {
+    const running = m === month && monthDays < dim(m);
+    const days = running ? monthDays : dim(m);
+    return `<tr><td class="pin">${esc(MON[+m.slice(5, 7) - 1])} ${m.slice(0, 4)}${running ? ` <span class="muted">(1–${days})</span>` : ''}</td><td>${nf(0).format(months[m])}</td><td>${nf(0).format(months[m] / days)}</td><td>${running ? nf(0).format((months[m] / days) * dim(m)) : '—'}</td></tr>`;
+  }).join('');
+  const drows = o.days.slice(-31).reverse().map((r) => `<tr><td class="pin">${esc(dayLabel(r.d))}</td><td>${nf(0).format(r.leads)}</td><td>${chg(r.leads, by[addD(r.d, -7)])}</td></tr>`).join('');
+  return `<section class="block"><h2>QA Digital Leads<span class="sub">mattress · lead type digital · Quality A · BigQuery · data to ${esc(o.asOf)}</span></h2>
+    <p class="muted" style="margin:0">Leads created each day with lead type <b>digital</b>, quality <b>Quality A</b> and a product category that contains “mattress”, counted once per phone number.</p></section>
+    <section class="block lq-cards">${cards}</section>
+    <section class="block"><h2>Yesterday<span class="sub">${esc(dayLabel(y.date))}</span></h2>
+      <div class="lq-two"><div class="card table-card">${small(y.byCity, 'City')}</div><div class="card table-card">${small(y.bySource, 'Lead source')}</div></div></section>
+    <section class="block lq-two">
+      <div><h2>By month</h2><div class="card table-card"><table class="mf lq-t"><thead><tr><th class="pin">Month</th><th>Leads</th><th>Per day</th><th>Projected</th></tr></thead><tbody>${mrows}</tbody></table></div></div>
+      <div><h2>Last 31 days</h2><div class="card table-card"><table class="mf lq-t"><thead><tr><th class="pin">Day</th><th>Leads</th><th>vs same weekday last week</th></tr></thead><tbody>${drows}</tbody></table></div></div>
+    </section>
+    <section class="block"><h2>Definitions and care</h2><div class="card"><ul class="basis">
+      <li>Source: BigQuery <code>view_reports.lead_base</code>, one row per lead. Filters: <code>lead_type = digital</code>, <code>quality = Quality A</code>, product category containing “mattress” (so Mattress, Mattresses and Custom-Mattresses all count). Leads are counted on the day they were <b>created</b>, once per phone number.</li>
+      <li>Yesterday there were ${nf(0).format(y.allQa)} Quality A digital leads in all; ${nf(0).format(y.leads)} are mattress. ${nf(0).format(y.noCategory)} have no product category yet and are not counted as mattress, so the mattress figure can rise a little as categories get filled in.</li>
+      <li>The Funnel tab shows the same leads as a row for each period (the running month projected like the other rows) and Total Spends ÷ leads as the cost per lead. That cost is all Google and Meta mattress spend over all mattress QA digital leads, whichever channel the lead came from.</li>
+      <li>This tab changes only when someone presses Refresh.</li>
+    </ul></div></section>`;
+}
+
 function landView() {
   const o = state.land;
   if (!o) return '<p class="muted">Loading…</p>';
@@ -786,7 +853,7 @@ function landView() {
         : `<li><b>Journey columns</b> = users of that landing bucket who did the action anywhere on the site, ÷ users who landed there. <b>Reached PDP</b> = viewed one of the ${nf(0).format((o.buckets.find((b) => b.key === 'PDP') || {}).pages || 0)} product pages. <b>Avg Session Duration</b> = engagement time ÷ sessions that started on that kind of page. The best row of each column (among rows with at least 500 users) is shaded green.`}</li>
       <li><b>Costs</b>: ad spend cannot be split by landing page or by page, so each visitor is taken to cost the platform's average (spend ÷ distinct users). <b>Cost per action</b> = that average cost ÷ the share of the row's users who did the action. For the first row this is exactly spend ÷ actions, as in the Platform wise tab. Read it as “what the action would cost if every visitor cost the same”: it ranks rows by how well they turn visitors into actions, it is not extra spend. Spend is for all Mat campaigns (the “without Display and Demand Gen clicks” switch does not apply here).</li>
       <li><b>Comparison</b>: the small line under a number is the change against the chosen period: percentage points for rates, percent for costs and time, and percent change of users per day for Users. Costs and rates are green when they improve.</li>
-      <li>Numbers for the running month are to date. This tab is recalculated about every 3 hours (it is the heaviest GA4 pull, and GA4 limits how much can be read in a day).</li>
+      <li>Numbers for the running month are to date. This tab changes only when someone presses Refresh (it is the heaviest GA4 pull, and GA4 limits how much can be read in a day).</li>
     </ul></div></section>`;
 }
 
@@ -827,13 +894,15 @@ function render() {
     const camp = state.tab === 'campaigns';
     const plat = state.tab === 'platforms';
     const land = state.tab === 'landing';
+    const lead = state.tab === 'leads';
     const o = state[TAB_DATA[state.tab].key];
     $('#status').innerHTML = statusChip(o) + warmNote(o);
     $('#updated').textContent = o?.generatedAt ? 'Updated ' + new Date(o.generatedAt).toLocaleTimeString('en-IN') : '';
-    $('#app').innerHTML = camp ? campView() : plat ? platView() : land ? landView() : view();
+    $('#app').innerHTML = camp ? campView() : plat ? platView() : land ? landView() : lead ? leadsView() : view();
     if (camp) bindCampaigns();
     else if (plat) bindPlatforms();
     else if (land) bindLanding();
+    else if (lead) { /* nothing to bind: the leads tab has no controls */ }
     else bind();
   } catch (err) {
     console.error(err);

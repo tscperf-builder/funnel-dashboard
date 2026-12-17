@@ -132,6 +132,18 @@ table.cw-cmp .mf-yday { background: #fbf7ec; }
 table.cw-cmp th.mf-yday { background: #f6efd9; }
 
 /* Landing page journey */
+/* QA Digital Leads tab */
+.lq-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }
+.lq-card .lq-l { font-size: 12px; color: var(--muted); font-weight: 600; }
+.lq-card .lq-n { font-size: 30px; font-weight: 700; margin: 4px 0; }
+.lq-card .lq-s { font-size: 12px; line-height: 1.6; color: var(--muted); }
+.lq-two { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px; align-items: start; }
+table.lq-t td, table.lq-t th { text-align: right; }
+table.lq-t td.pin, table.lq-t th.pin { text-align: left; }
+.lq-s .up { color: var(--up); font-weight: 600; }
+.lq-s .down { color: var(--down); font-weight: 600; }
+table.lq-t .up { color: var(--up); font-weight: 600; }
+table.lq-t .down { color: var(--down); font-weight: 600; }
 table.cw-lc .lc-d { display: block; font-size: 11px; font-weight: 500; }
 table.cw-lc td.lc-best { background: color-mix(in srgb, var(--up) 14%, var(--surface)); font-weight: 700; }
 table.cw-lc th.lc-type, table.cw-lc td.lc-type { text-align: left; min-width: 90px; color: var(--muted); }
