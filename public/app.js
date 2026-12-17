@@ -35,7 +35,7 @@ function warmNote(o) {
   const t = (ms) => new Date(ms).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
   if (warmRunning(w)) {
     const done = (w.steps || []).length;
-    return `<div class="warm-note">⟳ Refreshing in the background since ${t(w.startedAt || w.requestedAt)}${done ? ` (${done} of 4 tabs done)` : ''}. It usually takes 3–10 minutes and this page updates by itself.</div>`;
+    return `<div class="warm-note">⟳ Refreshing in the background since ${t(w.startedAt || w.requestedAt)}${done ? ` (${done} of 5 steps done)` : ''}. It usually takes 3–10 minutes and this page updates by itself.</div>`;
   }
   const bad = (w.steps || []).filter((s) => !s.ok);
   if (w.finishedAt && bad.length) {
