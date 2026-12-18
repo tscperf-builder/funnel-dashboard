@@ -30,6 +30,21 @@ The drop-down in the header switches every tab to one category: Mattress, Chair,
 - The Landing page journey tab and the "without Display / Demand Gen clicks" view exist for Mattress only.
 - Each category is refreshed on its own (Refresh refreshes the category on screen, one job at a time); a first refresh of a new category makes about 60 GA4 calls, so do not press Refresh on several categories within the same hour.
 
+## Morning refresh (Netlify)
+
+The numbers are recalculated by themselves once a day, early in the morning, so the ad platforms and GA4 are not called while people look at the dashboard. Pressing Refresh still recalculates the category on screen straight away. The schedules are scheduled functions (`netlify/functions/daily-*.mjs`, cron in UTC; IST = UTC + 5:30), each of which starts the background job (`warm-background`) through `lib/dailyRefresh.js`:
+
+| Category | IST | UTC cron | File |
+|---|---|---|---|
+| Foot Massager | 3:00 am | `30 21 * * *` | `daily-foot-3am.mjs` |
+| Elite | 4:00 am | `30 22 * * *` | `daily-elite-4am.mjs` |
+| Mattress | 5:00 am | `30 23 * * *` | `daily-mattress-5am.mjs` |
+| Chair | 6:10 am | `40 0 * * *` | `daily-chair-610am.mjs` |
+| Desk | 7:20 am | `50 1 * * *` | `daily-desk-720am.mjs` |
+| Sofa | 8:30 am | `0 3 * * *` | `daily-sofa-830am.mjs` |
+
+Only one refresh runs at a time (GA4's quota is shared); a morning run that finds another one still running is skipped and tries again the next day. Scheduled functions run on the published (production) deploy only; they appear under Netlify → Functions.
+
 ## Run locally
 
 ```bash

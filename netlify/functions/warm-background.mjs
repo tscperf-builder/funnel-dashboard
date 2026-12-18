@@ -3,11 +3,13 @@ import { loadScope } from '../../lib/categories.js';
 import { blobCache } from '../../lib/cache.js';
 import { passwordMatches } from '../../lib/auth.js';
 import { readWarm, writeWarm, warmRunning } from '../../lib/warmStatus.js';
+import { kickWarm } from '../../lib/warm.js';
 
 // Background function (the "-background" in the file name makes Netlify answer 202 at once and let this run for up to
 // 15 minutes). It recalculates the saved copies of every tab. The order matters: the platform rows are built on the
 // saved campaigns, so campaigns come first (and the Funnel tab's lead rows are built on the saved leads, so those come first of all), and the landing page journey is built on the platform rows, so it comes last.
-// There is no schedule: it only runs when someone presses Refresh (GA4 limits how much can be read in a day).
+// It runs when someone presses Refresh, and every morning for each category from the daily-*.mjs scheduled functions (so the
+// ad platforms and GA4 are not called while people are looking at the dashboard). GA4 limits how much can be read in a day.
 export default async (req) => {
   const secret = process.env.DASHBOARD_PASSWORD;
   if (!secret || !(await passwordMatches(req.headers.get('x-warm-key') || '', secret))) {
@@ -46,4 +48,7 @@ export default async (req) => {
   }
   warm.finishedAt = Date.now();
   await writeWarm(cache, warm);
+  // categories scheduled for the same time run one after the other: this job starts the next one
+  const next = (req.headers.get('x-warm-next') || '').split(',').filter(Boolean);
+  if (next.length && !(await kickWarm(req, secret, next[0], next.slice(1)))) console.error('[warm] could not start the next category:', next[0]);
 };
