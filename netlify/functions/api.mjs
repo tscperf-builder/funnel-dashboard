@@ -20,6 +20,7 @@ export default async (req) => {
     return Response.json({ error: 'Sign in required' }, { status: 401, headers: HEADERS });
   }
   const url = new URL(req.url);
+  const cat = url.searchParams.get('cat') || 'mattress';
   const cache = await blobCache();
   const result = await handleApi(url.pathname, url.searchParams, {
     cache,
@@ -30,16 +31,18 @@ export default async (req) => {
   // copy and, with the job's state attached (body.warm), tells the visitor that it is running or why it failed.
   // A job that is already running is not started again (each run uses GA4's daily quota).
   let warm = await readWarm(cache);
-  if (url.searchParams.get('refresh') === '1' && !warmRunning(warm) && (await rateLimiter(cache, REFRESH_KICKS_PER_MINUTE)())) {
-    warm = { requestedAt: Date.now(), finishedAt: null, steps: [] };
+  if (url.searchParams.get('refresh') === '1' && result?.status === 200 && !warmRunning(warm) && (await rateLimiter(cache, REFRESH_KICKS_PER_MINUTE)())) {
+    warm = { cat, requestedAt: Date.now(), finishedAt: null, steps: [] };
     await writeWarm(cache, warm);
-    if (!(await kickWarm(req, secret))) {
+    if (!(await kickWarm(req, secret, cat))) {
       warm = { ...warm, finishedAt: Date.now(), steps: [{ path: 'start', ok: false, message: 'The background job could not be started (check DASHBOARD_PASSWORD and the site URL in Netlify).' }] };
       await writeWarm(cache, warm);
     }
   }
   if (!result) return Response.json({ error: 'not found' }, { status: 404, headers: HEADERS });
-  const body = result.body && typeof result.body === 'object' && !Array.isArray(result.body) && warm ? { ...result.body, warm } : result.body;
+  // The job's state is shown on every category while it runs (it is one job at a time); once it has finished, only on the category it refreshed
+  const showWarm = warm && (warmRunning(warm) || (warm.cat || 'mattress') === cat);
+  const body = result.body && typeof result.body === 'object' && !Array.isArray(result.body) && showWarm ? { ...result.body, warm } : result.body;
   return Response.json(body, { status: result.status, headers: HEADERS });
 };
 

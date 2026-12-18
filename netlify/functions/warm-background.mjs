@@ -1,4 +1,5 @@
 import { handleApi } from '../../lib/api.js';
+import { loadScope } from '../../lib/categories.js';
 import { blobCache } from '../../lib/cache.js';
 import { passwordMatches } from '../../lib/auth.js';
 import { readWarm, writeWarm, warmRunning } from '../../lib/warmStatus.js';
@@ -12,6 +13,13 @@ export default async (req) => {
   if (!secret || !(await passwordMatches(req.headers.get('x-warm-key') || '', secret))) {
     return new Response('Not allowed', { status: 403 });
   }
+  // one category per job (x-warm-cat); Mattress when it is not given
+  const cat = req.headers.get('x-warm-cat') || 'mattress';
+  try {
+    await loadScope(cat);
+  } catch {
+    return new Response('Unknown category', { status: 400 });
+  }
   const cache = await blobCache();
   // the state is saved after every step so the page can show the progress and, if a step fails, the reason
   const before = await readWarm(cache);
@@ -19,12 +27,14 @@ export default async (req) => {
     console.log('[warm] already running, not started again');
     return;
   }
-  const warm = { requestedAt: before?.requestedAt || Date.now(), startedAt: Date.now(), finishedAt: null, steps: [] };
+  // the landing page journey exists for Mattress only
+  const paths = ['/api/leads', '/api/funnel', '/api/campaigns', '/api/platforms', ...(cat === 'mattress' ? ['/api/landing'] : [])];
+  const warm = { cat, total: paths.length, requestedAt: before?.requestedAt || Date.now(), startedAt: Date.now(), finishedAt: null, steps: [] };
   await writeWarm(cache, warm);
-  for (const path of ['/api/leads', '/api/funnel', '/api/campaigns', '/api/platforms', '/api/landing']) {
+  for (const path of paths) {
     let step;
     try {
-      const r = await handleApi(path, new URLSearchParams({ refresh: '1' }), { cache, ttl: 30 * 60_000 });
+      const r = await handleApi(path, new URLSearchParams({ refresh: '1', cat }), { cache, ttl: 30 * 60_000 });
       const message = String(r?.body?.error || r?.body?.message || '').slice(0, 300);
       step = { path, ok: r?.status === 200 && r?.body?.status === 'live', status: r?.body?.status || r?.status, message };
     } catch (err) {

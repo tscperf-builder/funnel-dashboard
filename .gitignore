@@ -8,3 +8,5 @@ lib/bundledData.js
 bigquery-key*.json
 # Local tooling files added by CLIs
 .claude/
+# Local saved copies of the numbers (lib/cache.js fileCache)
+.cache/

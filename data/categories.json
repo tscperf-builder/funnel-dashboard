@@ -1,0 +1,11 @@
+{
+  "_note": "The categories in the drop-down. Mattress keeps its own rules (data/mattressFunnel.json and data/mattressPages.json). Every other category is found by the word in the campaign name (any case), in Google Ads, Meta and GA4 alike: Google = campaigns whose name contains the word; Meta = campaigns whose name contains the word and not 'growth'; GA4 = visits whose session campaign is one of those campaigns. pdpContains = words of a product page URL (/products/...) that make it this category's PDP. leads.flag = the product flag column of BigQuery view_reports.lead_base (1 = the lead is interested in that product; Mattress, Chair, Sofa, Elite_Sofa, Desk, Massager) that counts as this category's Quality A digital leads. A lead can have several flags, so it can count in more than one category.",
+  "categories": [
+    { "key": "mattress", "label": "Mattress", "leads": { "flag": "Mattress" } },
+    { "key": "chair", "label": "Chair", "word": "chair", "pdpContains": ["chair"], "leads": { "flag": "Chair" } },
+    { "key": "sofa", "label": "Sofa", "word": "sofa", "pdpContains": ["sofa"], "leads": { "flag": "Sofa" } },
+    { "key": "desk", "label": "Desk", "word": "desk", "pdpContains": ["desk"], "leads": { "flag": "Desk" } },
+    { "key": "elite", "label": "Elite", "word": "elite", "pdpContains": ["elite"], "leads": { "flag": "Elite_Sofa" } },
+    { "key": "foot", "label": "Foot Massager", "word": "foot", "pdpContains": ["foot"], "leads": { "flag": "Massager" } }
+  ]
+}

@@ -9,7 +9,7 @@ One table for the whole mattress funnel. Zero dependencies apart from `@netlify/
 
 - **Funnel**: the table above, with a switch between all Mat campaigns and without Display / Demand Gen "clicks" campaigns.
 - **Campaign wise**: one row per Google and Meta campaign. Pick one metric to see AMJ, JAS, Oct, Nov and Dec side by side, or one period to see all metrics (spends, clicks / link clicks, landing page views, GA4 users, PDP users, ATC, checkout, store visit, video poppin, call back and the user-to-step rates). Numbers are average per day or average per month; search, sort and the Google / Meta filter are on the page. GA4 visits are matched to campaigns by GA4's session campaign (the Google Ads name; the Meta name or id). API: `/api/campaigns` (`lib/mattressCampaigns.js`).
-- **QA Digital Leads**: mattress Quality A digital leads from BigQuery (`view_reports.lead_base`: `lead_type = digital`, `quality = Quality A`, product category containing "mattress", distinct phone per creation day): yesterday (vs the day before and the same weekday last week, by city and lead source), month to date, last 7 days, by month and the last 31 days. The Funnel tab shows the same leads and the cost per lead as two extra rows. API: `/api/leads` (`lib/mattressLeads.js`, read-only SQL through `lib/bigquery.js`). Needs `BQ_KEY_FILE` locally or `BQ_KEY_JSON` (the service-account key's JSON, plain or base64) in the Netlify environment variables; without it the tab says "Not connected" and the Funnel rows show a dash.
+- **QA Digital Leads**: mattress Quality A digital leads from BigQuery (`view_reports.lead_base`: `lead_type = digital`, `quality = Quality A`, the category's product flag = 1 (Mattress flag for Mattress), distinct phone per creation day): yesterday (vs the day before and the same weekday last week, by city and lead source), month to date, last 7 days, by month and the last 31 days. The Funnel tab shows the same leads and the cost per lead as two extra rows. API: `/api/leads` (`lib/mattressLeads.js`, read-only SQL through `lib/bigquery.js`). Needs `BQ_KEY_FILE` locally or `BQ_KEY_JSON` (the service-account key's JSON, plain or base64) in the Netlify environment variables; without it the tab says "Not connected" and the Funnel rows show a dash.
 
 ## Scope (all in `data/mattressFunnel.json`)
 
@@ -18,6 +18,17 @@ One table for the whole mattress funnel. Zero dependencies apart from `@netlify/
 - **GA4**: only visitors who landed on the pages in `data/mattressPages.json` (1,644 pages from the owner's Excel: Homepage, Collection, Mattress, PDP). Events: store visit `store_visit_params`, arrange call back `Arrange_callback`, video poppin `Video_call_popin_params`, ATC `add_to_cart`, checkout `begin_checkout`.
 - PDP users = landed on a listed page and viewed a page typed PDP. Google users = google / cpc. Meta users = Facebook / Instagram with a paid medium.
 - Current month = days so far scaled to the full month (straight run rate); hover a projected figure to see the actual so far.
+
+## Categories (drop-down at the top left)
+
+The drop-down in the header switches every tab to one category: Mattress, Chair, Sofa, Desk, Elite or Foot Massager (`data/categories.json`). Mattress works as before (page list, exclusions, `data/mattressFunnel.json`). For the others:
+
+- **Google and Meta**: the campaign name contains the category word (case-insensitive); Meta campaigns with "growth" in the name are left out.
+- **GA4**: sessions whose campaign name contains the word (Google Ads and Meta paid; Meta visits are also matched by campaign id). There is no landing-page list.
+- **PDP Users**: a `/products/` page whose address contains the words in `pdpContains` (Elite recliners have no "elite" in the address, so adjust that list if needed).
+- **QA Digital Leads**: the category's product flag in `lead_base` (`leads.flag`: Mattress, Chair, Sofa, Elite_Sofa, Desk, Massager = 1). A lead can have several flags, so it can count in more than one category.
+- The Landing page journey tab and the "without Display / Demand Gen clicks" view exist for Mattress only.
+- Each category is refreshed on its own (Refresh refreshes the category on screen, one job at a time); a first refresh of a new category makes about 60 GA4 calls, so do not press Refresh on several categories within the same hour.
 
 ## Run locally
 

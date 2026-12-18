@@ -32,6 +32,7 @@ code { font-size: 12px; background: color-mix(in srgb, var(--muted) 14%, transpa
 
 .topbar { display: flex; align-items: center; gap: 14px; padding: 0 24px; height: 52px; background: var(--surface); border-bottom: 1px solid var(--border); }
 .brand { font-weight: 700; letter-spacing: .2px; }
+.brand select { font: inherit; font-weight: 700; color: inherit; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 5px 8px; cursor: pointer; }
 .spacer { flex: 1; }
 .updated { color: var(--muted); font-size: 12px; }
 .btn { font: inherit; font-weight: 600; color: #fff; background: var(--accent); border: 0; border-radius: 8px; padding: 8px 16px; cursor: pointer; }
@@ -132,6 +133,8 @@ table.cw-cmp .mf-yday { background: #fbf7ec; }
 table.cw-cmp th.mf-yday { background: #f6efd9; }
 
 /* Landing page journey */
+/* the "without Display / Demand Gen clicks" switch is for Mattress only */
+.cat-other .scope-bar { display: none; }
 /* QA Digital Leads tab */
 .lq-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }
 .lq-card .lq-l { font-size: 12px; color: var(--muted); font-weight: 600; }

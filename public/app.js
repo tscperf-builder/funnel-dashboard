@@ -9,6 +9,9 @@ const state = {
   plat: null,
   land: null,
   leads: null,
+  // The category of the drop-down (kept in this browser; ?cat=chair in the address opens it directly)
+  cat: (() => { try { return new URLSearchParams(location.search).get('cat') || localStorage.getItem('mf-cat') || 'mattress'; } catch { return 'mattress'; } })(),
+  cats: [{ key: 'mattress', label: 'Mattress' }],
   // Campaign wise controls (kept in this browser, except the search text)
   cc: (() => {
     const d = { platform: 'all', basis: 'day', mode: 'compare', metric: 'spend', period: null, a: null, b: null, sort: null, q: '' };
@@ -25,17 +28,26 @@ const state = {
   compare: (() => { try { return localStorage.getItem('mf-compare') || '2026-11'; } catch { return '2026-11'; } })(),
 };
 
+// The category the page is showing, and the wording that depends on it
+const labelOf = (key) => (state.cats.find((c) => c.key === key) || { label: key }).label;
+const catLabel = () => labelOf(state.cat);
+const isMat = () => state.cat === 'mattress';
+// the "without Display / Demand Gen clicks" view exists for Mattress only
+const narrowOn = () => state.scope === 'narrow' && isMat();
+const gaScope = () => (isMat() ? 'GA4 on mattress pages' : `GA4 on ${catLabel()} campaign visits`);
+const sessionsOf = () => (isMat() ? 'the listed mattress pages' : `the site through the ${catLabel()} campaigns`);
+
 // ---------- data ----------
 // The Netlify background refresh (body.warm, see lib/warmStatus.js): running, or how the last run went
 const warmRunning = (w) => !!w && !w.finishedAt && Date.now() - (w.startedAt || w.requestedAt || 0) < 16 * 60_000;
-const STEP_NAMES = { '/api/funnel': 'Funnel', '/api/campaigns': 'Campaign wise', '/api/platforms': 'Platform wise', '/api/landing': 'Landing page journey', start: 'Start' };
+const STEP_NAMES = { '/api/leads': 'QA Digital Leads', '/api/funnel': 'Funnel', '/api/campaigns': 'Campaign wise', '/api/platforms': 'Platform wise', '/api/landing': 'Landing page journey', start: 'Start' };
 function warmNote(o) {
   const w = o?.warm;
   if (!w) return '';
   const t = (ms) => new Date(ms).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
   if (warmRunning(w)) {
     const done = (w.steps || []).length;
-    return `<div class="warm-note">⟳ Refreshing in the background since ${t(w.startedAt || w.requestedAt)}${done ? ` (${done} of 5 steps done)` : ''}. It usually takes 3–10 minutes and this page updates by itself.</div>`;
+    return `<div class="warm-note">⟳ Refreshing${w.cat && w.cat !== state.cat ? ` <b>${esc(labelOf(w.cat))}</b> (another category; wait for it to finish before refreshing this one)` : ''} in the background since ${t(w.startedAt || w.requestedAt)}${done ? ` (${done} of ${w.total || 5} steps done)` : ''}. It usually takes 3–10 minutes and this page updates by itself.</div>`;
   }
   const bad = (w.steps || []).filter((s) => !s.ok);
   if (w.finishedAt && bad.length) {
@@ -43,6 +55,13 @@ function warmNote(o) {
     return `<div class="warm-note warn">The last refresh (${t(w.finishedAt)}) did not finish: ${bad.map((s) => `${esc(STEP_NAMES[s.path] || s.path)}: ${esc(s.message)}`).join(' · ')}. The numbers shown are from the last successful refresh.${quota ? ' Google Analytics’ usage limit is used up; it comes back within the hour (or by the next day), then press Refresh again.' : ''}</div>`;
   }
   return '';
+}
+
+// GA4 could not be read (its hourly quota, a revoked sign-in ...): the Google and Meta numbers are current and the GA4 numbers show a dash
+function ga4Note(o) {
+  if (!o?.ga4Error) return '';
+  const quota = /exhausted|quota|per hour|per day/i.test(o.ga4Error);
+  return `<div class="warm-note warn">GA4 numbers are not available${o.ga4Missing?.length > 1 ? ` for ${o.ga4Missing.length} months (${esc(o.ga4Missing[0])} to ${esc(o.ga4Missing[o.ga4Missing.length - 1])})` : o.ga4Missing?.length ? ` for ${esc(o.ga4Missing[0])}` : ''}: ${esc(o.ga4Error.replace(/\s*To learn more.*$/i, ''))} Google Ads and Meta numbers are up to date; the GA4 rows (users, PDP, ATC, checkout and so on) show —. ${quota ? 'GA4 hands its quota back within the hour: press Refresh then.' : 'Press Refresh to try GA4 again.'}</div>`;
 }
 
 let pollTimer = null;
@@ -74,7 +93,7 @@ async function load({ refresh = false } = {}) {
   const wasRunning = warmRunning(state[key]?.warm);
   $('#refresh').disabled = true;
   try {
-    const res = await apiFetch(`${url}${refresh ? '?refresh=1' : ''}`);
+    const res = await apiFetch(`${url}?cat=${encodeURIComponent(state.cat)}${refresh ? '&refresh=1' : ''}`);
     const body = await res.json();
     state[key] = res.ok ? body : { status: 'error', message: body.error || `HTTP ${res.status}` };
   } catch (err) {
@@ -96,7 +115,7 @@ async function load({ refresh = false } = {}) {
 
 function showTab(tab) {
   state.tab = tab;
-  history.replaceState(null, '', tab === 'funnel' ? location.pathname : '#' + tab);
+  history.replaceState(null, '', location.pathname + location.search + (tab === 'funnel' ? '' : '#' + tab));
   document.querySelectorAll('#tabs .tab').forEach((b) => {
     b.classList.toggle('active', b.dataset.tab === tab);
     b.setAttribute('aria-selected', b.dataset.tab === tab);
@@ -143,7 +162,7 @@ const ROWS = [
   { key: 'storeVisitRate', label: 'User to Store Visit Button %', kind: 'pct', good: 'high', pp: true },
   { key: 'videoRate', label: 'User to Video Poppin %', kind: 'pct', good: 'high', pp: true },
   { key: 'callbackRate', label: 'User to Arrange Call Back %', kind: 'pct', good: 'high', pp: true },
-  { section: 'Mattress Quality A Digital Leads' },
+  { section: 'Quality A Digital Leads', withCat: true },
   { key: 'qaLeads', label: 'QA Digital Leads', kind: 'int', good: 'high' },
   { key: 'costPerQaLead', label: 'Cost per QA Digital Lead', kind: 'rs2', good: 'low' },
 ];
@@ -198,7 +217,7 @@ function view() {
   const choices = o.periods.filter((p) => p.key !== focus.key);
   const against = choices.find((p) => p.key === state.compare) || choices[choices.length - 1];
   const stepName = focus.label.replace(' Projected', '');
-  const narrow = state.scope === 'narrow';
+  const narrow = narrowOn();
   const vals = (p) => (narrow ? p.valuesNarrow : p.values);
   const toDate = (p) => (narrow ? p.toDateNarrow : p.toDate);
   const ex = o.scope.narrowExcludes || {};
@@ -211,7 +230,7 @@ function view() {
   const cols = o.periods.length + 2;
   const body = ROWS.map((r) => {
     if (r.gap) return `<tr class="mf-gap"><td colspan="${cols}"></td></tr>`;
-    if (r.section) return `<tr class="mf-section"><td class="pin">${esc(r.section)}</td><td colspan="${cols - 1}"></td></tr>`;
+    if (r.section) return `<tr class="mf-section"><td class="pin">${esc(r.withCat ? `${catLabel()} ${r.section}` : r.section)}</td><td colspan="${cols - 1}"></td></tr>`;
     const cells = o.periods
       .map((p) => `<td class="${p.partial ? 'mf-proj' : ''}"${p.toDate ? ` title="Actual 1–${+o.asOf.slice(8)} ${esc(stepName)}: ${esc(value(toDate(p)[r.key], r.kind))}"` : ''}>${value(vals(p)[r.key], r.kind)}</td>`)
       .join('');
@@ -220,7 +239,7 @@ function view() {
   }).join('');
   const s = o.scope;
   const ev = s.events;
-  return `<section class="block"><h2>Mattress Funnel<span class="sub">Google + Meta mattress campaigns · GA4 on mattress pages · data to ${esc(o.asOf)}</span></h2>
+  return `<section class="block"><h2>${esc(catLabel())} Funnel<span class="sub">Google + Meta ${esc(catLabel().toLowerCase())} campaigns · ${esc(gaScope())} · data to ${esc(o.asOf)}</span></h2>
     <p class="muted" style="margin:0">AMJ and JAS are monthly averages. ${o.partial ? `<b>${esc(focus.label)}</b> is ${esc(focus.range)}.` : ''} Pick the period to compare the latest month with in the last column (green = better, red = worse; spend is not coloured).</p></section>
     <section class="block scope-bar"><div class="seg" role="group" aria-label="Google campaigns shown">
       <button data-scope="all" class="${narrow ? '' : 'on'}" aria-pressed="${!narrow}">All Mat campaigns</button>
@@ -229,9 +248,15 @@ function view() {
     <section class="block"><div class="card table-card"><table class="mf"><thead>${head}</thead><tbody>${body}</tbody></table></div>
       <p class="muted mobile-only">Swipe the table sideways for the other months →</p></section>
     <section class="block"><h2>Definitions and care</h2><div class="card"><ul class="basis">
+      ${s.category ? `
+      <li><b>Google</b>: campaigns whose name contains “${esc(s.category.word)}” in any case (${s.googleCampaigns} campaigns with spend in the period), all enabled ad accounts. Clicks and CPC are Google's, CPC = spend ÷ clicks.</li>
+      <li><b>Meta</b>: campaigns whose name contains “${esc(s.category.word)}” and not ${esc(s.metaCampaignExcludes.join(', '))} (${s.metaCampaigns} campaigns with spend in the latest month). Link clicks and landing page views are Meta's; CPM = spend ÷ impressions × 1,000; CTR = link clicks ÷ impressions.</li>
+      <li><b>GA4</b> counts the visitors of those campaigns: Google Ads visits (source google, medium cpc) whose session campaign name contains “${esc(s.category.word)}”, and Meta paid visits whose session campaign is one of the Meta campaigns above (matched by name or id; a Meta visit with no campaign tag cannot be matched and is not counted). There is no page list for this category. Users are distinct people in each month. <b>Total Users</b> = Google plus Meta visitors of these campaigns. <b>PDP Users</b> viewed a product page (an address starting <code>/products/</code>) that contains ${s.category.pdpContains.map((w) => `“${esc(w)}”`).join(' or ')}, so a product page of another category does not count (the words are set in <code>data/categories.json</code>). The steps below are users who fired the GA4 event: ATC = <code>${esc(ev.atc.join(', '))}</code>, Checkout = <code>${esc(ev.checkout.join(', '))}</code>, Store Visit Button = <code>${esc(ev.storeVisit.join(', '))}</code>, Video Poppin = <code>${esc(ev.video.join(', '))}</code>, Arrange Call Back = <code>${esc(ev.callback.join(', '))}</code>. The rates are users who did it ÷ Total Users.</li>
+      ` : `
       <li><b>Google</b>: campaigns whose name contains “${esc(s.googleName)}” (${s.googleCampaigns} campaigns with spend in the period), all enabled ad accounts. The second option above leaves out ${esc(exText)}. It also removes the visits from those campaigns from the GA4 rows. Clicks and CPC are Google's, CPC = spend ÷ clicks.</li>
       <li><b>Meta</b>: campaigns that do not contain ${esc(s.metaCampaignExcludes.join(', '))} in the campaign name, and ad sets that do not contain ${esc(s.metaAdsetExcludes.join(', '))} (${s.metaCampaigns} campaigns with spend in the latest month). Link clicks and landing page views are Meta's; CPM = spend ÷ impressions × 1,000; CTR = link clicks ÷ impressions.</li>
       <li><b>GA4</b> counts only visitors whose landing page is one of the ${nf(0).format(s.pages)} pages in the owner's Excel (<code>data/mattressPages.json</code>). Users are distinct people in each month, so averages of months are averages of those counts. <b>Total Users</b> landed on a listed page. <b>PDP Users</b> landed on a listed page and viewed one of the ${s.pdpPages} listed PDP pages. <b>Google Users</b> came from Google Ads (source google, medium cpc) through a Mat campaign (GA4's session campaign is the Google Ads campaign name; in the second view without the excluded campaigns); every GA4 row also drops Google Ads visits from campaigns without the Mat word, and in the second view the visits from the excluded campaigns (Meta, organic and direct visits are kept); <b>Meta Users</b> from Meta paid (Facebook or Instagram, medium paid). The steps below are users who fired the GA4 event: ATC = <code>${esc(ev.atc.join(', '))}</code>, Checkout = <code>${esc(ev.checkout.join(', '))}</code>, Store Visit Button = <code>${esc(ev.storeVisit.join(', '))}</code>, Video Poppin = <code>${esc(ev.video.join(', '))}</code>, Arrange Call Back = <code>${esc(ev.callback.join(', '))}</code>. The rates are users who did it ÷ Total Users.</li>
+      `}
       <li><b>${esc(focus.label)}</b> is the days so far scaled to the whole month (a straight run rate), so it ignores weekends, sales and any change in spend during the month. Hover a projected figure to see the actual so far. Rates and costs per click do not change by projecting. Users are distinct people, which grow more slowly than the days, so projected users (and the steps below them) run a little high.</li>
       <li>Everything is read from the ad platforms and GA4 as they stand today. Finished months are saved and are not asked for again every time. All the settings are in <code>data/mattressFunnel.json</code>.</li>
     </ul></div></section>`;
@@ -281,8 +306,11 @@ function cwSums(o, c, p) {
 }
 
 // One displayed number: per day, or per month (a month's total; the running month scaled to the full month; AMJ / JAS averaged)
+const AD_METRICS = ['spend', 'clicks', 'cpc', 'ctr', 'cpm', 'lpv']; // everything else comes from GA4
 function cwValue(o, metric, sums, p) {
   if (!sums) return null;
+  // GA4 could not be read for this period (see o.ga4Missing): its GA4 numbers are not there, which is not the same as zero
+  if (o.ga4Missing?.length && !AD_METRICS.includes(metric.key) && (p === YDAY ? o.ga4Missing.includes((o.ydayDate || '').slice(0, 7)) : p.months.some((m) => o.ga4Missing.includes(m)))) return undefined;
   const idx = (k) => o.fields.indexOf(k);
   if (metric.calc) return metric.calc((k) => sums[idx(k)]); // costs and rates do not depend on the number of days
   if (metric.kind === 'pct') {
@@ -312,7 +340,7 @@ function cwFmt(v, metric) {
 function cwRows(o) {
   const cc = state.cc;
   const q = cc.q.trim().toLowerCase();
-  const narrow = state.scope === 'narrow';
+  const narrow = narrowOn();
   return o.campaigns.filter((c) => (cc.platform === 'all' || c.platform === cc.platform) && !(narrow && c.excluded) && (!q || c.name.toLowerCase().includes(q)));
 }
 
@@ -324,6 +352,7 @@ function cwDelta(a, b, m) {
 }
 
 function cwChange(a, b, m) {
+  if (a === undefined || b === undefined) return change(null, null, { pp: m.kind === 'pct', good: null }); // GA4 numbers missing: no change to show
   const counted = m.kind === 'num' || m.kind === 'spend'; // a count that is missing is a zero; a rate or a cost is simply not there
   return change(counted ? a ?? 0 : a, b, { pp: m.kind === 'pct', good: m.good !== undefined ? m.good : m.key === 'spend' ? null : 'high' });
 }
@@ -438,7 +467,7 @@ function campView() {
   if (!o) return '<p class="muted">Loading…</p>';
   if (o.status !== 'live') return `<div class="card notice ${o.status === 'error' ? 'error-text' : ''}">${esc(o.message)}</div>`;
   const cc = state.cc;
-  const narrow = state.scope === 'narrow';
+  const narrow = narrowOn();
   const seg = (name, opts, cur) => `<div class="seg" role="group">${opts.map(([v, l]) => `<button data-cc="${name}" data-v="${esc(v)}" class="${cur === v ? 'on' : ''}" aria-pressed="${cur === v}">${esc(l)}</button>`).join('')}</div>`;
   const period = o.periods.find((p) => p.key === cc.period) || o.periods[o.periods.length - 1];
   const pickPeriod = (id, cur, skip) => `<select id="${id}" aria-label="Period">${o.periods.filter((p) => p.key !== skip).map((p) => `<option value="${esc(p.key)}" ${p.key === cur ? 'selected' : ''}>${esc(p.label)} (${esc(p.range)})</option>`).join('')}</select>`;
@@ -451,7 +480,7 @@ function campView() {
   const ex = o.scope.narrowExcludes || {};
   const exText = `Display campaigns and Demand Gen campaigns with “${(ex.demandGenNameContains || []).join('”, “')}” in the name`;
   const last = o.periods[o.periods.length - 1];
-  return `<section class="block"><h2>Campaign wise<span class="sub">every Google and Meta mattress campaign · GA4 on mattress pages · data to ${esc(o.asOf)}</span></h2>
+  return `<section class="block"><h2>Campaign wise<span class="sub">every Google and Meta ${esc(catLabel().toLowerCase())} campaign · ${esc(gaScope())} · data to ${esc(o.asOf)}</span></h2>
     <p class="muted" style="margin:0">Each row is one campaign. Pick a month and the month to compare it against: every metric is shown for yesterday, for both months and with the change between the two months. The other two views show one metric across all periods, or one period across all metrics. Click a column heading to sort.</p></section>
     <section class="block cw-controls">
       <span><span class="lbl">Show</span>${seg('platform', [['all', 'Google + Meta'], ['Google', 'Google'], ['Meta', 'Meta']], cc.platform)}</span>
@@ -468,10 +497,10 @@ function campView() {
       <p class="muted mobile-only">Swipe the table sideways for the other columns →</p></section>
     <section class="block"><h2>Definitions and care</h2><div class="card"><ul class="basis">
       <li><b>Yesterday</b> is the last full day, always a single day's number (it does not change with the Average per day / month switch). <b>CPC</b> = spend ÷ clicks, <b>CTR</b> = clicks ÷ impressions (Google clicks, Meta link clicks) and <b>CPM</b> = spend ÷ impressions × 1,000, each worked out from the totals, so they are the same under either Numbers setting. CPC and CTR change colour (a lower CPC and a higher CTR are green); CPM stays neutral because a cheaper CPM is only good if results hold up.</li>
-      <li><b>Avg Session Duration</b> = GA4 engagement time ÷ sessions, for the sessions that landed on the listed mattress pages (shown as minutes and seconds). <b>CPATC, Cost per Checkout, CPSV, CPVP and CPACB</b> = spend ÷ ATC, checkouts, store-visit-button clicks, video poppin and arrange-call-back events. The numbers come from GA4 and the spend from Google and Meta, so a campaign with spend but no GA4 events shows —. Lower costs are green; a longer session is green.</li>
+      <li><b>Avg Session Duration</b> = GA4 engagement time ÷ sessions, for the sessions that landed on ${sessionsOf()} (shown as minutes and seconds). <b>CPATC, Cost per Checkout, CPSV, CPVP and CPACB</b> = spend ÷ ATC, checkouts, store-visit-button clicks, video poppin and arrange-call-back events. The numbers come from GA4 and the spend from Google and Meta, so a campaign with spend but no GA4 events shows —. Lower costs are green; a longer session is green.</li>
       <li><b>Average per day</b> = the period's total ÷ the days in it (AMJ 91 days, JAS 92, Oct 31, Nov 30, ${esc(last.label)} ${last.days} so far). <b>Average per month</b> = the same figure × the days in a month: Oct and Nov are the month's total, AMJ and JAS are the average of their three months, and ${esc(last.label)} is scaled to the full month.</li>
-      <li><b>Spends</b>, <b>Clicks / Link Clicks</b> (Google clicks, Meta link clicks) and <b>Landing Page Views</b> (Meta only) come from the ad platforms. Campaigns are the same ones as in the Funnel tab: Google campaigns with “${esc(o.scope.googleName)}” in the name, Meta campaigns that avoid ${esc(o.scope.metaCampaignExcludes.join(', '))} (and ad sets with ${esc(o.scope.metaAdsetExcludes.join(', '))}).</li>
-      <li><b>GA4 numbers</b> (Total Users, PDP Users, ATC, Checkout, Store Visit Button, Video Poppin, Arrange Call Back) count visitors who landed on the ${nf(0).format(o.scope.pages)} Excel pages and arrived through that campaign. GA4 records the Google Ads campaign name for Google and the campaign name or id for Meta, so each campaign is matched by that. Rates are users who did the step ÷ Total Users of the same campaign.</li>
+      <li><b>Spends</b>, <b>Clicks / Link Clicks</b> (Google clicks, Meta link clicks) and <b>Landing Page Views</b> (Meta only) come from the ad platforms. Campaigns are the same ones as in the Funnel tab: Google campaigns with “${esc(o.scope.googleName)}” in the name, ${o.scope.category ? `Meta campaigns with “${esc(o.scope.category.word)}” in the name (and not ${esc(o.scope.metaCampaignExcludes.join(', '))})` : `Meta campaigns that avoid ${esc(o.scope.metaCampaignExcludes.join(', '))} (and ad sets with ${esc(o.scope.metaAdsetExcludes.join(', '))})`}.</li>
+      <li><b>GA4 numbers</b> (Total Users, PDP Users, ATC, Checkout, Store Visit Button, Video Poppin, Arrange Call Back) count visitors ${o.scope.category ? `who arrived through that campaign (PDP Users: product pages whose address contains ${o.scope.category.pdpContains.map((w) => `“${esc(w)}”`).join(' or ')})` : `who landed on the ${nf(0).format(o.scope.pages)} Excel pages and arrived through that campaign`}. GA4 records the Google Ads campaign name for Google and the campaign name or id for Meta, so each campaign is matched by that. Rates are users who did the step ÷ Total Users of the same campaign.</li>
       <li>Meta visits whose campaign name or id matches none of the campaigns above (a renamed, excluded or differently tagged campaign) are added together in the italic “not matched” row, so no Meta visit is lost. Google campaigns with visits but no spend in the period still get a row.</li>
       <li>Users are distinct people per campaign and month, so the rows of GA4 numbers add up to a little more than the people overall (a person who came through two campaigns is in both), and the top row is that sum. Distinct people grow more slowly than days, so a part-month's per-day users run higher than a full month's.</li>
     </ul></div></section>`;
@@ -529,7 +558,7 @@ function bindSort() {
 function platTable() {
   const o = state.plat;
   const [pa, pb] = cwPair(o);
-  const narrow = state.scope === 'narrow';
+  const narrow = narrowOn();
   const rows = o.rows
     .filter((r) => !(narrow && r.excluded))
     .map((r) => ({ r, c: { months: narrow && r.monthsNarrow ? r.monthsNarrow : r.months }, y: narrow && r.monthsNarrow ? r.ydayNarrow : r.yday }));
@@ -559,14 +588,14 @@ function platView() {
   if (!o) return '<p class="muted">Loading…</p>';
   if (o.status !== 'live') return `<div class="card notice ${o.status === 'error' ? 'error-text' : ''}">${esc(o.message)}</div>`;
   const cc = state.cc;
-  const narrow = state.scope === 'narrow';
+  const narrow = narrowOn();
   const seg = (name, opts, cur) => `<div class="seg" role="group">${opts.map(([v, l]) => `<button data-cc="${name}" data-v="${esc(v)}" class="${cur === v ? 'on' : ''}" aria-pressed="${cur === v}">${esc(l)}</button>`).join('')}</div>`;
   const [pa, pb] = cwPair(o);
   const pickPeriod = (id, cur, skip) => `<select id="${id}" aria-label="Period">${o.periods.filter((p) => p.key !== skip).map((p) => `<option value="${esc(p.key)}" ${p.key === cur ? 'selected' : ''}>${esc(p.label)} (${esc(p.range)})</option>`).join('')}</select>`;
   const ex = o.scope.narrowExcludes || {};
   const exText = `Display campaigns and Demand Gen campaigns with “${(ex.demandGenNameContains || []).join('”, “')}” in the name`;
   const last = o.periods[o.periods.length - 1];
-  return `<section class="block"><h2>Platform wise<span class="sub">Google (by campaign type) and Meta · GA4 on mattress pages · data to ${esc(o.asOf)}</span></h2>
+  return `<section class="block"><h2>Platform wise<span class="sub">Google (by campaign type) and Meta · ${esc(gaScope())} · data to ${esc(o.asOf)}</span></h2>
     <p class="muted" style="margin:0">Pick a month and the month to compare it against: every metric is shown for yesterday, for both months and with the change between the two months, for each platform.</p></section>
     <section class="block cw-controls">
       <span><span class="lbl">Month</span>${pickPeriod('ccA', pa.key, pb.key)}</span>
@@ -582,9 +611,9 @@ function platView() {
     <section class="block"><h2>Definitions and care</h2><div class="card"><ul class="basis">
       <li><b>Rows</b>: Total = Google + Meta. Google is also split by campaign type; Demand Gen “clicks” and Display are shown separately because the second view above leaves them out. “Other” holds Google visits whose campaign had no spend in the period, so it has users but no spend. Meta is split by funnel type from the campaign name (any case): <b>Bottom</b> = name contains “bot”; <b>Mid</b> = contains “mid” but not “bot”; <b>Top</b> = contains “top” but not “mid” or “bot”; campaigns with none of these words (such as boosted posts) are only in the Meta row, and Growth campaigns are not part of the Meta numbers at all.</li>
       <li><b>Spends, Clicks / Link Clicks and Landing Page Views</b> are added up from the campaigns, so they match the Campaign wise tab. Clicks are Google clicks or Meta link clicks; Landing Page Views exist for Meta only.</li>
-      <li><b>GA4 numbers</b> count visitors who landed on the ${nf(0).format(o.scope.pages)} Excel pages and came through that platform's campaigns (Google Ads with “${esc(o.scope.googleName)}” in the campaign name; Meta paid). Each row is counted separately in GA4, so a person who came through two campaigns of one platform is counted once, and the Google types add up to a little more than the Google row. Total covers Google and Meta paid visitors only, not organic or direct visits (the Funnel tab's Total Users includes them).</li>
+      <li><b>GA4 numbers</b> count visitors ${o.scope.category ? `who came through that platform's ${esc(catLabel())} campaigns (Google Ads with “${esc(o.scope.googleName)}” in the campaign name; Meta campaigns of this category)` : `who landed on the ${nf(0).format(o.scope.pages)} Excel pages and came through that platform's campaigns (Google Ads with “${esc(o.scope.googleName)}” in the campaign name; Meta paid)`}. Each row is counted separately in GA4, so a person who came through two campaigns of one platform is counted once, and the Google types add up to a little more than the Google row. Total covers Google and Meta paid visitors only, not organic or direct visits (the Funnel tab's Total Users includes them).</li>
       <li><b>Yesterday</b> is the last full day, always a single day's number (it does not change with the Average per day / month switch). <b>CPC</b> = spend ÷ clicks, <b>CTR</b> = clicks ÷ impressions (Google clicks, Meta link clicks) and <b>CPM</b> = spend ÷ impressions × 1,000, each worked out from the totals, so they are the same under either Numbers setting. CPC and CTR change colour (a lower CPC and a higher CTR are green); CPM stays neutral because a cheaper CPM is only good if results hold up.</li>
-      <li><b>Avg Session Duration</b> = GA4 engagement time ÷ sessions, for the sessions that landed on the listed mattress pages (shown as minutes and seconds). <b>CPATC, Cost per Checkout, CPSV, CPVP and CPACB</b> = spend ÷ ATC, checkouts, store-visit-button clicks, video poppin and arrange-call-back events. The numbers come from GA4 and the spend from Google and Meta, so a campaign with spend but no GA4 events shows —. Lower costs are green; a longer session is green.</li>
+      <li><b>Avg Session Duration</b> = GA4 engagement time ÷ sessions, for the sessions that landed on ${sessionsOf()} (shown as minutes and seconds). <b>CPATC, Cost per Checkout, CPSV, CPVP and CPACB</b> = spend ÷ ATC, checkouts, store-visit-button clicks, video poppin and arrange-call-back events. The numbers come from GA4 and the spend from Google and Meta, so a campaign with spend but no GA4 events shows —. Lower costs are green; a longer session is green.</li>
       <li><b>Average per day</b> = the period's total ÷ its days (${esc(last.label)} ${last.days} so far); <b>Average per month</b> scales that to a month: AMJ and JAS are averages of their three months and ${esc(last.label)} is scaled to the full month.</li>
     </ul></div></section>`;
 }
@@ -773,6 +802,8 @@ function leadsView() {
   if (o.status !== 'live') return `<div class="card notice ${o.status === 'error' ? 'error-text' : ''}">${esc(o.message)}</div>`;
   const by = Object.fromEntries(o.days.map((r) => [r.d, r.leads]));
   const y = o.yesterday;
+  const cl = o.category?.label || 'Mattress';
+  const flag = o.category?.flag || 'Mattress';
   const dayBefore = by[addD(y.date, -1)] ?? 0;
   const lastWeek = by[addD(y.date, -7)] ?? 0;
   const month = y.date.slice(0, 7);
@@ -801,8 +832,8 @@ function leadsView() {
     return `<tr><td class="pin">${esc(MON[+m.slice(5, 7) - 1])} ${m.slice(0, 4)}${running ? ` <span class="muted">(1–${days})</span>` : ''}</td><td>${nf(0).format(months[m])}</td><td>${nf(0).format(months[m] / days)}</td><td>${running ? nf(0).format((months[m] / days) * dim(m)) : '—'}</td></tr>`;
   }).join('');
   const drows = o.days.slice(-31).reverse().map((r) => `<tr><td class="pin">${esc(dayLabel(r.d))}</td><td>${nf(0).format(r.leads)}</td><td>${chg(r.leads, by[addD(r.d, -7)])}</td></tr>`).join('');
-  return `<section class="block"><h2>QA Digital Leads<span class="sub">mattress · lead type digital · Quality A · BigQuery · data to ${esc(o.asOf)}</span></h2>
-    <p class="muted" style="margin:0">Leads created each day with lead type <b>digital</b>, quality <b>Quality A</b> and a product category that contains “mattress”, counted once per phone number.</p></section>
+  return `<section class="block"><h2>QA Digital Leads<span class="sub">${esc(cl.toLowerCase())} · lead type digital · Quality A · BigQuery · data to ${esc(o.asOf)}</span></h2>
+    <p class="muted" style="margin:0">Leads created each day with lead type <b>digital</b>, quality <b>Quality A</b> and the <b>${esc(flag)}</b> product flag set, counted once per phone number.</p></section>
     <section class="block lq-cards">${cards}</section>
     <section class="block"><h2>Yesterday<span class="sub">${esc(dayLabel(y.date))}</span></h2>
       <div class="lq-two"><div class="card table-card">${small(y.byCity, 'City')}</div><div class="card table-card">${small(y.bySource, 'Lead source')}</div></div></section>
@@ -811,9 +842,9 @@ function leadsView() {
       <div><h2>Last 31 days</h2><div class="card table-card"><table class="mf lq-t"><thead><tr><th class="pin">Day</th><th>Leads</th><th>vs same weekday last week</th></tr></thead><tbody>${drows}</tbody></table></div></div>
     </section>
     <section class="block"><h2>Definitions and care</h2><div class="card"><ul class="basis">
-      <li>Source: BigQuery <code>view_reports.lead_base</code>, one row per lead. Filters: <code>lead_type = digital</code>, <code>quality = Quality A</code>, product category containing “mattress” (so Mattress, Mattresses and Custom-Mattresses all count). Leads are counted on the day they were <b>created</b>, once per phone number.</li>
-      <li>Yesterday there were ${nf(0).format(y.allQa)} Quality A digital leads in all; ${nf(0).format(y.leads)} are mattress. ${nf(0).format(y.noCategory)} have no product category yet and are not counted as mattress, so the mattress figure can rise a little as categories get filled in.</li>
-      <li>The Funnel tab shows the same leads as a row for each period (the running month projected like the other rows) and Total Spends ÷ leads as the cost per lead. That cost is all Google and Meta mattress spend over all mattress QA digital leads, whichever channel the lead came from.</li>
+      <li>Source: BigQuery <code>view_reports.lead_base</code>, one row per lead. Filters: <code>lead_type = digital</code>, <code>quality = Quality A</code>, <code>${esc(flag)} = 1</code> (the product flag; a lead interested in two products counts in both categories). Leads are counted on the day they were <b>created</b>, once per phone number.</li>
+      <li>Yesterday there were ${nf(0).format(y.allQa)} Quality A digital leads in all; ${nf(0).format(y.leads)} are ${esc(cl.toLowerCase())}. ${nf(0).format(y.noCategory)} have none of the product flags (Mattress, Chair, Sofa, Elite Sofa, Desk, Massager) set.</li>
+      <li>The Funnel tab shows the same leads as a row for each period (the running month projected like the other rows) and Total Spends ÷ leads as the cost per lead. That cost is all Google and Meta ${esc(cl.toLowerCase())} spend over all ${esc(cl.toLowerCase())} QA digital leads, whichever channel the lead came from.</li>
       <li>This tab changes only when someone presses Refresh.</li>
     </ul></div></section>`;
 }
@@ -896,7 +927,7 @@ function render() {
     const land = state.tab === 'landing';
     const lead = state.tab === 'leads';
     const o = state[TAB_DATA[state.tab].key];
-    $('#status').innerHTML = statusChip(o) + warmNote(o);
+    $('#status').innerHTML = statusChip(o) + warmNote(o) + ga4Note(o);
     $('#updated').textContent = o?.generatedAt ? 'Updated ' + new Date(o.generatedAt).toLocaleTimeString('en-IN') : '';
     $('#app').innerHTML = camp ? campView() : plat ? platView() : land ? landView() : lead ? leadsView() : view();
     if (camp) bindCampaigns();
@@ -910,8 +941,43 @@ function render() {
   }
 }
 
+// ---------- category drop-down ----------
+// Switching category clears every tab's data (each category has its own saved numbers) and loads the open tab again
+function applyCategory() {
+  if (!isMat() && state.tab === 'landing') state.tab = 'funnel'; // the landing page journey exists for Mattress only
+  document.title = `${catLabel()} Funnel`;
+  document.body.classList.toggle('cat-other', !isMat());
+  document.querySelector('#tabs [data-tab="landing"]').hidden = !isMat();
+  try { localStorage.setItem('mf-cat', state.cat); } catch { /* private mode */ }
+  const u = new URL(location.href);
+  if (isMat()) u.searchParams.delete('cat');
+  else u.searchParams.set('cat', state.cat);
+  history.replaceState(null, '', u.pathname + u.search + u.hash);
+}
+
+async function initCategories() {
+  try {
+    const res = await apiFetch('/api/categories');
+    const body = res.ok ? await res.json() : null;
+    if (body?.categories?.length) state.cats = body.categories;
+  } catch { /* the page still works with Mattress alone */ }
+  if (!state.cats.some((c) => c.key === state.cat)) state.cat = 'mattress';
+  const sel = $('#cat');
+  sel.innerHTML = state.cats.map((c) => `<option value="${esc(c.key)}">${esc(c.label)} Funnel</option>`).join('');
+  sel.value = state.cat;
+  sel.addEventListener('change', () => {
+    if (sel.value === state.cat) return;
+    state.cat = sel.value;
+    clearTimeout(pollTimer);
+    for (const v of Object.values(TAB_DATA)) state[v.key] = null;
+    applyCategory();
+    showTab(state.tab);
+  });
+  applyCategory();
+}
+
 $('#refresh').addEventListener('click', () => load({ refresh: true }));
 document.querySelectorAll('#tabs .tab').forEach((b) => b.addEventListener('click', () => showTab(b.dataset.tab)));
 // The Sign out link only works on the hosted site
 if (location.protocol === 'https:') $('#signout').hidden = false;
-showTab(state.tab);
+initCategories().then(() => showTab(state.tab));
